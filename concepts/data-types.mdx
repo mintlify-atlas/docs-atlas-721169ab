@@ -1,0 +1,315 @@
+---
+title: "Data Types & Structures"
+description: "An overview of Polars data types, the Series and DataFrame structures, and how to inspect and define schemas."
+---
+
+Polars supports a variety of data types that fall broadly under the following categories:
+
+- **Numeric**: signed integers, unsigned integers, floating point numbers, and decimals
+- **Nested**: lists, structs, and arrays
+- **Temporal**: dates, datetimes, times, and time durations
+- **Miscellaneous**: strings, binary data, booleans, categoricals, enums, and objects
+
+All types support missing values represented by the special value `null`. This is distinct from the floating-point `NaN` value — see [Floating point numbers](#floating-point-numbers) for details.
+
+## Core structures
+
+<CardGroup cols={3}>
+  <Card title="Series" icon="chart-bar">
+    A 1-dimensional homogeneous data structure. All elements share the same data type.
+  </Card>
+  <Card title="DataFrame" icon="table">
+    A 2-dimensional heterogeneous structure of uniquely named Series columns.
+  </Card>
+  <Card title="LazyFrame" icon="clock">
+    A deferred query plan built on top of a DataFrame or scan. Collected to a DataFrame on demand.
+  </Card>
+</CardGroup>
+
+## Series
+
+A `Series` is the fundamental 1-dimensional container in Polars. Every series has a name and a single data type shared by all of its elements.
+
+```python
+import polars as pl
+
+s = pl.Series("ints", [1, 2, 3, 4, 5])
+print(s)
+```
+
+Polars infers the data type from the provided values. You can override inference by passing an explicit `dtype`:
+
+```python
+s1 = pl.Series("ints", [1, 2, 3, 4, 5])
+s2 = pl.Series("uints", [1, 2, 3, 4, 5], dtype=pl.UInt64)
+print(s1.dtype, s2.dtype)
+```
+
+## DataFrame
+
+A `DataFrame` is a 2-dimensional, heterogeneous table composed of named `Series` columns. It is the primary structure you use to write queries with the Polars API.
+
+```python
+from datetime import date
+import polars as pl
+
+df = pl.DataFrame(
+    {
+        "name": ["Alice Archer", "Ben Brown", "Chloe Cooper", "Daniel Donovan"],
+        "birthdate": [
+            date(1997, 1, 10),
+            date(1985, 2, 15),
+            date(1983, 3, 22),
+            date(1981, 4, 30),
+        ],
+        "weight": [57.9, 72.5, 53.6, 83.1],  # kg
+        "height": [1.56, 1.77, 1.65, 1.75],  # m
+    }
+)
+
+print(df)
+```
+
+### Inspecting a DataFrame
+
+<AccordionGroup>
+  <Accordion title="head / tail">
+    `head` returns the first N rows (default 5). `tail` returns the last N rows.
+
+    ```python
+    print(df.head(3))
+    print(df.tail(3))
+    ```
+  </Accordion>
+  <Accordion title="glimpse">
+    `glimpse` formats each column on its own line, making wide DataFrames easier to read.
+
+    ```python
+    print(df.glimpse(return_type="string"))
+    ```
+
+    <Note>`glimpse` is only available in the Python API.</Note>
+  </Accordion>
+  <Accordion title="sample">
+    `sample` returns an arbitrary number of randomly selected rows.
+
+    ```python
+    import random
+    random.seed(42)
+    print(df.sample(2))
+    ```
+  </Accordion>
+  <Accordion title="describe">
+    `describe` computes summary statistics for all columns.
+
+    ```python
+    print(df.describe())
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Schema
+
+The schema is a mapping of column names to their data types. You can read the schema of any DataFrame or Series with `.schema`:
+
+```python
+print(df.schema)
+# Schema({'name': String, 'birthdate': Date, 'weight': Float64, 'height': Float64})
+```
+
+You can define an explicit schema when creating a DataFrame. Use `None` to allow inference for individual columns:
+
+```python
+df = pl.DataFrame(
+    {
+        "name": ["Alice", "Ben", "Chloe", "Daniel"],
+        "age": [27, 39, 41, 43],
+    },
+    schema={"name": None, "age": pl.UInt8},
+)
+```
+
+When you only need to override a subset of columns, `schema_overrides` is more convenient:
+
+```python
+df = pl.DataFrame(
+    {
+        "name": ["Alice", "Ben", "Chloe", "Daniel"],
+        "age": [27, 39, 41, 43],
+    },
+    schema_overrides={"age": pl.UInt8},
+)
+```
+
+## Data types reference
+
+### Numeric types
+
+| Type | Description |
+|---|---|
+| `Int8` | 8-bit signed integer |
+| `Int16` | 16-bit signed integer |
+| `Int32` | 32-bit signed integer |
+| `Int64` | 64-bit signed integer (default integer type) |
+| `Int128` | 128-bit signed integer (unstable) |
+| `UInt8` | 8-bit unsigned integer |
+| `UInt16` | 16-bit unsigned integer |
+| `UInt32` | 32-bit unsigned integer |
+| `UInt64` | 64-bit unsigned integer |
+| `UInt128` | 128-bit unsigned integer (unstable) |
+| `Float16` | 16-bit floating point (unstable; no native hardware support) |
+| `Float32` | 32-bit floating point |
+| `Float64` | 64-bit floating point (default float type) |
+| `Decimal` | 128-bit decimal with configurable precision and scale |
+
+```python
+import polars as pl
+
+# Signed integers
+s_i8  = pl.Series("i8",  [1, 2, 3], dtype=pl.Int8)
+s_i32 = pl.Series("i32", [1, 2, 3], dtype=pl.Int32)
+s_i64 = pl.Series("i64", [1, 2, 3])          # inferred as Int64
+
+# Unsigned integers
+s_u8  = pl.Series("u8",  [1, 2, 3], dtype=pl.UInt8)
+s_u64 = pl.Series("u64", [1, 2, 3], dtype=pl.UInt64)
+
+# Floats
+s_f32 = pl.Series("f32", [1.0, 2.5, 3.14], dtype=pl.Float32)
+s_f64 = pl.Series("f64", [1.0, 2.5, 3.14])   # inferred as Float64
+
+# Decimal (precision=10, scale=2)
+from decimal import Decimal
+s_dec = pl.Series("dec", [Decimal("1.23"), Decimal("4.56")], dtype=pl.Decimal(10, 2))
+```
+
+### String and binary types
+
+| Type | Description |
+|---|---|
+| `String` | Variable-length UTF-8 encoded string data. Also aliased as `Utf8`. |
+| `Binary` | Arbitrary, variable-length raw binary data. |
+
+```python
+s_str = pl.Series("names", ["Alice", "Ben", "Chloe"])
+print(s_str.dtype)  # String
+```
+
+### Boolean
+
+| Type | Description |
+|---|---|
+| `Boolean` | Bit-packed boolean values. |
+
+```python
+s_bool = pl.Series("flags", [True, False, True])
+print(s_bool.dtype)  # Boolean
+```
+
+### Temporal types
+
+| Type | Description |
+|---|---|
+| `Date` | Calendar date. Stored as days since Unix epoch (32-bit integer). |
+| `Time` | Time of day. Stored as nanoseconds since midnight (64-bit integer). |
+| `Datetime` | Calendar date + time. Parameterized by `time_unit` (`'us'`, `'ns'`, `'ms'`) and optional `time_zone`. |
+| `Duration` | Time duration. Parameterized by `time_unit` (`'us'`, `'ns'`, `'ms'`). |
+
+```python
+from datetime import date, datetime, timedelta
+import polars as pl
+
+s_date = pl.Series("dates", [date(2024, 1, 1), date(2024, 6, 15)])
+s_dt   = pl.Series("datetimes", [datetime(2024, 1, 1, 12, 0)], dtype=pl.Datetime("us", "UTC"))
+s_dur  = pl.Series("durations", [timedelta(days=1), timedelta(hours=3)])
+
+print(s_date.dtype)   # Date
+print(s_dt.dtype)     # Datetime(time_unit='us', time_zone='UTC')
+print(s_dur.dtype)    # Duration(time_unit='us')
+```
+
+### Nested types
+
+| Type | Description |
+|---|---|
+| `List` | Homogeneous 1D container with variable length per row. |
+| `Array` | Fixed-shape container per row; similar to NumPy arrays. |
+| `Struct` | Composite type holding multiple named fields of heterogeneous types. |
+
+```python
+import polars as pl
+
+# List — each row can have a different number of elements
+s_list = pl.Series("scores", [[1, 2, 3], [4, 5], [6]])
+print(s_list.dtype)  # List(Int64)
+
+# Array — every row has the same fixed number of elements
+s_arr = pl.Series("coords", [[1.0, 2.0], [3.0, 4.0]], dtype=pl.Array(pl.Float64, 2))
+print(s_arr.dtype)   # Array(Float64, shape=(2,))
+
+# Struct — composite rows with named fields
+s_struct = pl.Series(
+    "person",
+    [{"name": "Alice", "age": 27}, {"name": "Ben", "age": 39}],
+)
+print(s_struct.dtype)  # Struct({'name': String, 'age': Int64})
+```
+
+### Categorical and Enum types
+
+| Type | Description |
+|---|---|
+| `Categorical` | Efficient encoding of string data where categories are inferred at runtime. |
+| `Enum` | Efficient ordered encoding of a predetermined set of string categories. |
+
+```python
+import polars as pl
+
+# Categorical — categories discovered from the data
+s_cat = pl.Series("colors", ["red", "blue", "red", "green"], dtype=pl.Categorical)
+print(s_cat.dtype)   # Categorical(ordering='physical')
+
+# Enum — fixed, ordered set declared upfront
+s_enum = pl.Series(
+    "priority",
+    ["low", "high", "medium"],
+    dtype=pl.Enum(["low", "medium", "high"]),
+)
+print(s_enum.dtype)  # Enum(categories=['low', 'medium', 'high'])
+```
+
+<Tip>
+Use `Enum` when the set of categories is known in advance and ordering matters. Use `Categorical` when categories are discovered dynamically from the data.
+</Tip>
+
+### Null and Object types
+
+| Type | Description |
+|---|---|
+| `Null` | Represents a column of all-null values. |
+| `Object` | Wraps arbitrary Python objects. Skips Arrow serialization. |
+
+<Warning>
+`Object` bypasses Polars' Arrow-based memory model. It disables most optimizations and should be avoided in performance-critical code.
+</Warning>
+
+## Floating point numbers
+
+Polars follows the IEEE 754 standard for `Float32` and `Float64`, with a few notable exceptions:
+
+- Any `NaN` compares equal to any other `NaN`, and is considered greater than any non-`NaN` value.
+- Operations do not guarantee behavior on the sign of zero or `NaN`, nor on `NaN` payloads. Sort or group-by operations may canonicalize all zeroes to `+0` and all `NaN`s to a positive `NaN` for efficient equality checks.
+
+<Warning>
+`NaN` is **not** the same as `null`. `null` represents a missing value; `NaN` is a floating-point sentinel for an invalid computation result. Use `is_nan()` and `is_null()` to distinguish them.
+</Warning>
+
+## Internals: Arrow columnar format
+
+Polars uses the [Apache Arrow Columnar Format](https://arrow.apache.org/docs/format/Columnar.html) as its in-memory representation. This enables zero-copy data sharing with other Arrow-compatible tools (pandas, DuckDB, PyArrow, etc.) with minimal overhead.
+
+Performance in Polars comes primarily from:
+
+1. A query engine that optimizes your query plans before execution
+2. Expression-level parallelism within each context
+3. The columnar layout that maximizes CPU cache efficiency

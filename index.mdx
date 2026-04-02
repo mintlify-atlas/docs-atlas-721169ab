@@ -1,97 +1,100 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Polars"
+description: "Extremely fast DataFrame library and query engine, written in Rust with Python, Rust, Node.js, and R interfaces."
 ---
 
-## Setting up
+Polars is a blazingly fast analytical library for working with structured data. Built on Apache Arrow's columnar memory model and written in Rust, it delivers best-in-class performance while keeping your code readable and expressive.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Get from zero to working DataFrame queries in minutes
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Installation" icon="download" href="/installation">
+    Install Polars for Python, Rust, Node.js, or R
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Core Concepts" icon="book" href="/concepts/data-types">
+    Understand data types, expressions, and the lazy API
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Browse the full public API for all data structures and functions
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why Polars?
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Blazing performance" icon="bolt">
+    Consistently outperforms pandas and other DataFrame libraries in benchmarks. Built in Rust with SIMD vectorization and multi-threading.
+  </Card>
+  <Card title="Lazy evaluation" icon="clock">
+    Queries are automatically optimized before execution — predicate pushdown, projection pushdown, and common subplan elimination.
+  </Card>
+  <Card title="Streaming engine" icon="wave-square">
+    Process datasets larger than your available RAM with the streaming execution engine. No cluster required.
+  </Card>
+  <Card title="Expressive API" icon="pen">
+    A consistent, composable expression API for filtering, aggregating, joining, and reshaping data across Python, Rust, SQL, and more.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started
 
-## Need inspiration?
+<Steps>
+  <Step title="Install Polars">
+    ```bash
+    pip install polars
+    ```
+  </Step>
+  <Step title="Import and create a DataFrame">
+    ```python
+    import polars as pl
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+    df = pl.DataFrame({
+        "name": ["Alice", "Bob", "Charlie"],
+        "age": [25, 30, 35],
+        "city": ["New York", "London", "Tokyo"],
+    })
+    print(df)
+    ```
+  </Step>
+  <Step title="Filter and transform">
+    ```python
+    result = df.filter(pl.col("age") > 28).select(["name", "city"])
+    print(result)
+    ```
+  </Step>
+  <Step title="Use the lazy API for optimized queries">
+    ```python
+    result = (
+        df.lazy()
+        .filter(pl.col("age") > 28)
+        .with_columns(pl.col("name").str.to_uppercase().alias("NAME"))
+        .collect()
+    )
+    print(result)
+    ```
+  </Step>
+</Steps>
+
+## Explore the guides
+
+<CardGroup cols={2}>
+  <Card title="Data types & structures" icon="table" href="/concepts/data-types">
+    Learn about Polars' type system, DataFrame, Series, and LazyFrame
+  </Card>
+  <Card title="Expressions" icon="function" href="/concepts/expressions">
+    Master the expression API for transformations and aggregations
+  </Card>
+  <Card title="I/O — reading & writing data" icon="database" href="/guides/io">
+    CSV, Parquet, JSON, Delta Lake, Iceberg, databases, and cloud storage
+  </Card>
+  <Card title="SQL interface" icon="server" href="/guides/sql">
+    Use familiar SQL syntax with the Polars SQLContext
+  </Card>
+  <Card title="Transformations" icon="shuffle" href="/guides/transformations">
+    Joins, pivots, concatenation, and reshaping data
+  </Card>
+  <Card title="Streaming" icon="stream" href="/guides/streaming">
+    Handle datasets larger than RAM with streaming execution
+  </Card>
+</CardGroup>

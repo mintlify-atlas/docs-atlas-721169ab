@@ -1,0 +1,476 @@
+---
+title: "Reading Data"
+description: "Reference for all pl.read_* functions — CSV, Parquet, JSON, NDJSON, IPC, Avro, Excel, database, and Delta Lake."
+---
+
+`pl.read_*` functions load data **eagerly** and return a `DataFrame` that is fully
+materialized in memory. For large datasets or when you only need a subset of rows and
+columns, consider the lazy [scan functions](/api/io-scan) instead.
+
+---
+
+## `pl.read_csv`
+
+```python
+def read_csv(
+    source: str | Path | IO[str] | IO[bytes] | bytes,
+    *,
+    has_header: bool = True,
+    columns: Sequence[int] | Sequence[str] | None = None,
+    new_columns: Sequence[str] | None = None,
+    separator: str = ",",
+    comment_prefix: str | None = None,
+    quote_char: str | None = '"',
+    skip_rows: int = 0,
+    skip_lines: int = 0,
+    schema: SchemaDict | None = None,
+    schema_overrides: Mapping[str, PolarsDataType] | Sequence[PolarsDataType] | None = None,
+    null_values: str | Sequence[str] | dict[str, str] | None = None,
+    missing_utf8_is_empty_string: bool = False,
+    ignore_errors: bool = False,
+    try_parse_dates: bool = False,
+    n_threads: int | None = None,
+    infer_schema: bool = True,
+    infer_schema_length: int | None = 100,
+    batch_size: int = 8192,
+    n_rows: int | None = None,
+    encoding: CsvEncoding | str = "utf8",
+    low_memory: bool = False,
+    rechunk: bool = False,
+    use_pyarrow: bool = False,
+    storage_options: StorageOptionsDict | None = None,
+    skip_rows_after_header: int = 0,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    sample_size: int = 1024,
+    eol_char: str = "\n",
+    raise_if_empty: bool = True,
+    truncate_ragged_lines: bool = False,
+    decimal_comma: bool = False,
+    glob: bool = True,
+) -> DataFrame
+```
+
+<AccordionGroup>
+  <Accordion title="Key parameters">
+    | Parameter | Type | Default | Description |
+    |-----------|------|---------|-------------|
+    | `source` | str \| Path \| IO \| bytes | — | Path, URL, file-like object, or raw bytes |
+    | `has_header` | bool | `True` | Whether the first row is a header |
+    | `columns` | list[int] \| list[str] | `None` | Subset of columns to read |
+    | `separator` | str | `","` | Field delimiter |
+    | `schema_overrides` | dict | `None` | Override dtypes for specific columns |
+    | `null_values` | str \| list \| dict | `None` | Values to treat as null |
+    | `try_parse_dates` | bool | `False` | Attempt to infer date/datetime columns |
+    | `n_rows` | int \| None | `None` | Stop reading after this many rows |
+    | `infer_schema_length` | int \| None | `100` | Rows to scan for type inference |
+    | `ignore_errors` | bool | `False` | Skip rows that fail to parse |
+    | `skip_rows` | int | `0` | Skip rows before the header |
+    | `row_index_name` | str \| None | `None` | Add a row index column with this name |
+    | `low_memory` | bool | `False` | Reduce memory at the cost of performance |
+    | `storage_options` | dict \| None | `None` | Cloud credentials (AWS, GCP, Azure) |
+    | `glob` | bool | `True` | Expand glob patterns in the path |
+  </Accordion>
+</AccordionGroup>
+
+```python
+import polars as pl
+
+df = pl.read_csv("data.csv")
+
+# Read a tab-separated file, parse dates, override schema
+df = pl.read_csv(
+    "events.tsv",
+    separator="\t",
+    try_parse_dates=True,
+    schema_overrides={"user_id": pl.UInt32},
+)
+
+# Read from S3
+df = pl.read_csv(
+    "s3://my-bucket/data.csv",
+    storage_options={"aws_access_key_id": "...", "aws_secret_access_key": "..."},
+)
+
+# Read a subset of rows and columns
+df = pl.read_csv("large.csv", columns=["id", "name", "value"], n_rows=10_000)
+```
+
+---
+
+## `pl.read_parquet`
+
+```python
+def read_parquet(
+    source: str | Path | IO[bytes] | bytes | list[str | Path | IO[bytes] | bytes],
+    *,
+    columns: list[int] | list[str] | None = None,
+    n_rows: int | None = None,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    parallel: ParallelStrategy = "auto",
+    use_statistics: bool = True,
+    hive_partitioning: bool | None = None,
+    glob: bool = True,
+    schema: SchemaDict | None = None,
+    hive_schema: SchemaDict | None = None,
+    try_parse_hive_dates: bool = True,
+    rechunk: bool = False,
+    low_memory: bool = False,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    retries: int | None = None,
+    use_pyarrow: bool = False,
+    pyarrow_options: dict[str, Any] | None = None,
+    memory_map: bool = True,
+    include_file_paths: str | None = None,
+    missing_columns: Literal["insert", "raise"] = "raise",
+) -> DataFrame
+```
+
+<AccordionGroup>
+  <Accordion title="Key parameters">
+    | Parameter | Type | Default | Description |
+    |-----------|------|---------|-------------|
+    | `source` | str \| Path \| IO \| list | — | File path(s), URL(s), or bytes |
+    | `columns` | list | `None` | Select specific columns |
+    | `n_rows` | int | `None` | Read at most this many rows |
+    | `parallel` | `'auto'` \| `'columns'` \| `'row_groups'` \| `'none'` | `'auto'` | Parallelism strategy |
+    | `use_statistics` | bool | `True` | Use row-group statistics to skip pages |
+    | `hive_partitioning` | bool \| None | `None` | Read Hive-partitioned directories |
+    | `storage_options` | dict \| None | `None` | Cloud credentials |
+    | `memory_map` | bool | `True` | Memory-map local files for repeated access |
+    | `glob` | bool | `True` | Expand glob patterns |
+  </Accordion>
+</AccordionGroup>
+
+```python
+df = pl.read_parquet("data.parquet")
+df = pl.read_parquet("data/*.parquet")   # multiple files via glob
+df = pl.read_parquet(
+    "s3://my-bucket/data.parquet",
+    columns=["id", "ts", "value"],
+)
+```
+
+---
+
+## `pl.read_json`
+
+```python
+def read_json(
+    source: str | Path | IOBase | bytes,
+    *,
+    schema: SchemaDefinition | None = None,
+    schema_overrides: SchemaDefinition | None = None,
+    infer_schema_length: int | None = 100,
+) -> DataFrame
+```
+
+Read a JSON array (`[{...}, {...}]`) into a DataFrame.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| Path \| IOBase \| bytes | — | File path or file-like object |
+| `schema` | SchemaDefinition \| None | `None` | Full schema declaration |
+| `schema_overrides` | SchemaDefinition \| None | `None` | Partial dtype overrides |
+| `infer_schema_length` | int \| None | `100` | Rows to scan for inference |
+
+```python
+from io import StringIO
+
+df = pl.read_json("data.json")
+df = pl.read_json(StringIO('[{"a":1,"b":"x"},{"a":2,"b":"y"}]'))
+df = pl.read_json("data.json", schema_overrides={"id": pl.UInt32})
+```
+
+---
+
+## `pl.read_ndjson`
+
+```python
+def read_ndjson(
+    source: str | Path | IO[str] | IO[bytes] | bytes | list[...],
+    *,
+    schema: SchemaDefinition | None = None,
+    schema_overrides: SchemaDefinition | None = None,
+    infer_schema_length: int | None = 100,
+    batch_size: int | None = 1024,
+    n_rows: int | None = None,
+    low_memory: bool = False,
+    rechunk: bool = False,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    ignore_errors: bool = False,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    retries: int | None = None,
+    file_cache_ttl: int | None = None,
+    include_file_paths: str | None = None,
+) -> DataFrame
+```
+
+Read newline-delimited JSON (one JSON object per line).
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| Path \| IO \| bytes \| list | — | Path or file-like object |
+| `schema` | SchemaDefinition | `None` | Full schema |
+| `schema_overrides` | SchemaDefinition | `None` | Partial dtype overrides |
+| `n_rows` | int \| None | `None` | Stop after this many rows |
+| `ignore_errors` | bool | `False` | Return `null` on schema mismatch |
+| `storage_options` | dict \| None | `None` | Cloud credentials |
+
+```python
+df = pl.read_ndjson("logs.ndjson")
+df = pl.read_ndjson("s3://my-bucket/logs.ndjson", n_rows=50_000)
+```
+
+---
+
+## `pl.read_ipc`
+
+```python
+def read_ipc(
+    source: str | Path | IO[bytes] | bytes,
+    *,
+    columns: list[int] | list[str] | None = None,
+    n_rows: int | None = None,
+    use_pyarrow: bool = False,
+    memory_map: bool = True,
+    storage_options: StorageOptionsDict | None = None,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    rechunk: bool = True,
+) -> DataFrame
+```
+
+Read an Arrow IPC (Feather v2) file.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| Path \| IO \| bytes | — | File path or file-like object |
+| `columns` | list | `None` | Select specific columns |
+| `n_rows` | int | `None` | Max rows to read |
+| `memory_map` | bool | `True` | Memory-map the file for fast repeated reads |
+
+```python
+df = pl.read_ipc("data.feather")
+df = pl.read_ipc("data.arrow", columns=["id", "value"])
+```
+
+---
+
+## `pl.read_avro`
+
+```python
+def read_avro(
+    source: str | Path | IO[bytes] | bytes,
+    *,
+    columns: list[int] | list[str] | None = None,
+    n_rows: int | None = None,
+) -> DataFrame
+```
+
+Read an Apache Avro file.
+
+```python
+df = pl.read_avro("data.avro")
+df = pl.read_avro("data.avro", n_rows=1000)
+```
+
+---
+
+## `pl.read_excel`
+
+```python
+def read_excel(
+    source: str | Path | IO[bytes] | bytes | list[...],
+    *,
+    sheet_id: int | Sequence[int] | None = None,
+    sheet_name: str | list[str] | tuple[str, ...] | None = None,
+    table_name: str | None = None,
+    engine: ExcelSpreadsheetEngine = "calamine",
+    engine_options: dict[str, Any] | None = None,
+    read_options: dict[str, Any] | None = None,
+    has_header: bool = True,
+    columns: Sequence[int] | Sequence[str] | str | None = None,
+    schema_overrides: SchemaDict | None = None,
+    infer_schema_length: int | None = 100,
+    include_file_paths: str | None = None,
+    drop_empty_rows: bool = True,
+    drop_empty_cols: bool = True,
+    raise_if_empty: bool = True,
+) -> DataFrame | dict[str, DataFrame]
+```
+
+Read Excel workbooks (`.xlsx`, `.xlsb`, `.xls`).
+
+<AccordionGroup>
+  <Accordion title="Key parameters">
+    | Parameter | Type | Default | Description |
+    |-----------|------|---------|-------------|
+    | `source` | str \| Path \| IO | — | Workbook file |
+    | `sheet_id` | int \| Sequence[int] \| None | `None` | Sheet number(s); `0` = all sheets |
+    | `sheet_name` | str \| list[str] | `None` | Sheet name(s) |
+    | `table_name` | str \| None | `None` | Name of an Excel table object |
+    | `engine` | `'calamine'` \| `'openpyxl'` \| `'xlsx2csv'` | `'calamine'` | Parsing backend |
+    | `has_header` | bool | `True` | First row is column names |
+    | `columns` | list | `None` | Subset of columns |
+    | `schema_overrides` | dict | `None` | Override inferred dtypes |
+  </Accordion>
+</AccordionGroup>
+
+```python
+# Single sheet
+df = pl.read_excel("report.xlsx")
+
+# Named sheet
+df = pl.read_excel("report.xlsx", sheet_name="Sales")
+
+# All sheets → dict[sheet_name, DataFrame]
+sheets = pl.read_excel("report.xlsx", sheet_id=0)
+
+# Named Excel table
+df = pl.read_excel("report.xlsx", table_name="DataTable1")
+```
+
+---
+
+## `pl.read_database`
+
+```python
+def read_database(
+    query: str | TextClause | Selectable,
+    connection: ConnectionOrCursor | str,
+    *,
+    iter_batches: bool = False,
+    batch_size: int | None = None,
+    schema_overrides: SchemaDict | None = None,
+    infer_schema_length: int | None = 100,
+    execute_options: dict[str, Any] | None = None,
+) -> DataFrame | Iterator[DataFrame]
+```
+
+Execute a SQL query via an active connection object and return the result as a DataFrame.
+Supports SQLAlchemy, ADBC, ODBC, and most database drivers that return Arrow data.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `query` | str \| Selectable | — | SQL query or SQLAlchemy selectable |
+| `connection` | connection \| str | — | Active DB connection, cursor, or ODBC connection string |
+| `iter_batches` | bool | `False` | Return an iterator of DataFrames instead |
+| `batch_size` | int \| None | `None` | Rows per batch when `iter_batches=True` |
+| `schema_overrides` | dict | `None` | Override column dtypes |
+| `execute_options` | dict | `None` | Extra kwargs for the underlying execute call |
+
+```python
+import sqlite3
+
+conn = sqlite3.connect("my.db")
+df = pl.read_database("SELECT * FROM users WHERE active = 1", conn)
+
+# Batch iteration for large results
+for batch in pl.read_database(
+    "SELECT * FROM events",
+    conn,
+    iter_batches=True,
+    batch_size=50_000,
+):
+    process(batch)
+```
+
+---
+
+## `pl.read_database_uri`
+
+```python
+def read_database_uri(
+    query: list[str] | str,
+    uri: str,
+    *,
+    partition_on: str | None = None,
+    partition_range: tuple[int, int] | None = None,
+    partition_num: int | None = None,
+    protocol: str | None = None,
+    engine: DbReadEngine | None = None,
+    schema_overrides: SchemaDict | None = None,
+    execute_options: dict[str, Any] | None = None,
+    pre_execution_query: str | list[str] | None = None,
+) -> DataFrame
+```
+
+Like `read_database` but accepts a URI string instead of an open connection.
+Uses `connectorx` or `adbc` under the hood.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `query` | str \| list[str] | — | SQL query or queries |
+| `uri` | str | — | Connection URI (e.g. `"postgresql://user:pass@host/db"`) |
+| `engine` | `'connectorx'` \| `'adbc'` | `None` | Backend engine |
+| `partition_on` | str \| None | `None` | Column to partition parallel reads on |
+| `partition_num` | int \| None | `None` | Number of partitions |
+
+```python
+df = pl.read_database_uri(
+    "SELECT id, name, score FROM users",
+    "postgresql://user:password@localhost:5432/mydb",
+)
+
+# Parallel partitioned read (connectorx)
+df = pl.read_database_uri(
+    "SELECT * FROM events",
+    "postgresql://user:pass@host/db",
+    partition_on="id",
+    partition_num=4,
+)
+```
+
+---
+
+## `pl.read_delta`
+
+```python
+def read_delta(
+    source: str | Path | DeltaTable,
+    *,
+    version: int | str | datetime | None = None,
+    columns: list[str] | None = None,
+    rechunk: bool | None = None,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    delta_table_options: dict[str, Any] | None = None,
+    use_pyarrow: bool = False,
+    pyarrow_options: dict[str, Any] | None = None,
+) -> DataFrame
+```
+
+Read a Delta Lake table into a DataFrame. Requires the `deltalake` package.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| Path \| DeltaTable | — | Table URI or `DeltaTable` object |
+| `version` | int \| str \| datetime \| None | `None` | Time-travel to a specific version or timestamp |
+| `columns` | list[str] \| None | `None` | Subset of columns |
+| `storage_options` | dict \| None | `None` | Cloud storage credentials |
+
+```python
+from datetime import datetime, timezone
+
+df = pl.read_delta("/path/to/delta-table")
+
+# Time travel by version
+df = pl.read_delta("/path/to/delta-table", version=3)
+
+# Time travel by timestamp
+df = pl.read_delta(
+    "/path/to/delta-table",
+    version=datetime(2024, 1, 1, tzinfo=timezone.utc),
+)
+
+# Read from S3
+df = pl.read_delta(
+    "s3://my-bucket/delta-table",
+    storage_options={"aws_region": "us-east-1"},
+)
+```

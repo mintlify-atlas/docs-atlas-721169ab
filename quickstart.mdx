@@ -1,80 +1,202 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: "Quick Start"
+description: "Go from zero to working Polars queries in minutes."
 ---
 
-## Get started in three steps
+This guide covers the essentials of Polars: creating DataFrames, reading files, filtering and transforming data, grouping, joining, and using the lazy API. By the end you will have a solid foundation for writing real data pipelines.
 
-Get your documentation site running locally and make your first customization.
+## Install Polars
 
-### Step 1: Set up your local environment
+<CodeGroup>
+```bash Python
+pip install polars
+```
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+```toml Rust (Cargo.toml)
+[dependencies]
+polars = { version = "0.53", features = ["lazy"] }
+```
+</CodeGroup>
 
-### Step 2: Deploy your changes
+## Create a DataFrame
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+<Steps>
+  <Step title="Import and create">
+    ```python
+    import polars as pl
+    import datetime as dt
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    df = pl.DataFrame(
+        {
+            "name": ["Alice Archer", "Ben Brown", "Chloe Cooper", "Daniel Donovan"],
+            "birthdate": [
+                dt.date(1997, 1, 10),
+                dt.date(1985, 2, 15),
+                dt.date(1983, 3, 22),
+                dt.date(1981, 4, 30),
+            ],
+            "weight": [57.9, 72.5, 53.6, 83.1],  # kg
+            "height": [1.56, 1.77, 1.65, 1.75],  # m
+        }
+    )
+    print(df)
+    ```
+    ```
+    shape: (4, 4)
+    ┌────────────────┬────────────┬────────┬────────┐
+    │ name           ┆ birthdate  ┆ weight ┆ height │
+    │ ---            ┆ ---        ┆ ---    ┆ ---    │
+    │ str            ┆ date       ┆ f64    ┆ f64    │
+    ╞════════════════╪════════════╪════════╪════════╡
+    │ Alice Archer   ┆ 1997-01-10 ┆ 57.9   ┆ 1.56   │
+    │ Ben Brown      ┆ 1985-02-15 ┆ 72.5   ┆ 1.77   │
+    │ Chloe Cooper   ┆ 1983-03-22 ┆ 53.6   ┆ 1.65   │
+    │ Daniel Donovan ┆ 1981-04-30 ┆ 83.1   ┆ 1.75   │
+    └────────────────┴────────────┴────────┴────────┘
+    ```
+  </Step>
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+  <Step title="Read and write CSV">
+    ```python
+    df.write_csv("output.csv")
+    df_csv = pl.read_csv("output.csv", try_parse_dates=True)
+    print(df_csv)
+    ```
+    <Tip>Use `scan_csv` instead of `read_csv` when you want lazy evaluation and automatic query optimization.</Tip>
+  </Step>
 
-### Step 3: Go live
+  <Step title="Select columns and compute expressions">
+    ```python
+    result = df.select(
+        pl.col("name"),
+        pl.col("birthdate").dt.year().alias("birth_year"),
+        (pl.col("weight") / (pl.col("height") ** 2)).alias("bmi"),
+    )
+    print(result)
+    ```
+    ```
+    shape: (4, 3)
+    ┌────────────────┬────────────┬──────────┐
+    │ name           ┆ birth_year ┆ bmi      │
+    │ ---            ┆ ---        ┆ ---      │
+    │ str            ┆ i32        ┆ f64      │
+    ╞════════════════╪════════════╪══════════╡
+    │ Alice Archer   ┆ 1997       ┆ 23.79    │
+    │ Ben Brown      ┆ 1985       ┆ 23.15    │
+    │ Chloe Cooper   ┆ 1983       ┆ 19.69    │
+    │ Daniel Donovan ┆ 1981       ┆ 27.14    │
+    └────────────────┴────────────┴──────────┘
+    ```
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Add columns with with_columns">
+    ```python
+    result = df.with_columns(
+        birth_year=pl.col("birthdate").dt.year(),
+        bmi=pl.col("weight") / (pl.col("height") ** 2),
+    )
+    print(result)
+    ```
+    Unlike `select`, `with_columns` keeps all original columns and appends the new ones.
+  </Step>
 
-## Next steps
+  <Step title="Filter rows">
+    ```python
+    result = df.filter(pl.col("birthdate").dt.year() < 1990)
+    print(result)
+    ```
 
-Now that you have your docs running, explore these key features:
+    You can also combine multiple predicates — Polars applies all of them together:
+    ```python
+    result = df.filter(
+        pl.col("birthdate").is_between(dt.date(1982, 12, 31), dt.date(1996, 1, 1)),
+        pl.col("height") > 1.7,
+    )
+    print(result)
+    ```
+  </Step>
+
+  <Step title="Group by and aggregate">
+    ```python
+    result = df.group_by(
+        (pl.col("birthdate").dt.year() // 10 * 10).alias("decade"),
+        maintain_order=True,
+    ).agg(
+        pl.len().alias("sample_size"),
+        pl.col("weight").mean().round(2).alias("avg_weight"),
+        pl.col("height").max().alias("tallest"),
+    )
+    print(result)
+    ```
+    ```
+    shape: (3, 4)
+    ┌────────┬─────────────┬────────────┬─────────┐
+    │ decade ┆ sample_size ┆ avg_weight ┆ tallest │
+    │ ---    ┆ ---         ┆ ---        ┆ ---     │
+    │ i32    ┆ u32         ┆ f64        ┆ f64     │
+    ╞════════╪═════════════╪════════════╪═════════╡
+    │ 1990   ┆ 1           ┆ 57.9       ┆ 1.56    │
+    │ 1980   ┆ 3           ┆ 69.73      ┆ 1.77    │
+    └────────┴─────────────┴────────────┴─────────┘
+    ```
+  </Step>
+
+  <Step title="Use the lazy API for optimized queries">
+    The lazy API lets you build a query plan that Polars optimizes before executing:
+
+    ```python
+    result = (
+        df.lazy()
+        .with_columns(
+            (pl.col("birthdate").dt.year() // 10 * 10).alias("decade"),
+            pl.col("name").str.split(by=" ").list.first(),
+        )
+        .select(pl.all().exclude("birthdate"))
+        .group_by("decade", maintain_order=True)
+        .agg(pl.col("name"), pl.col("weight", "height").mean().round(2))
+        .collect()
+    )
+    print(result)
+    ```
+
+    Scan directly from disk for best performance:
+    ```python
+    result = (
+        pl.scan_csv("large_file.csv")
+        .filter(pl.col("age") > 18)
+        .select(["name", "age", "city"])
+        .collect()
+    )
+    ```
+  </Step>
+
+  <Step title="Join two DataFrames">
+    ```python
+    df2 = pl.DataFrame(
+        {
+            "name": ["Alice Archer", "Ben Brown"],
+            "score": [95, 82],
+        }
+    )
+    result = df.join(df2, on="name", how="left")
+    print(result)
+    ```
+  </Step>
+</Steps>
+
+## What's next?
 
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Core Concepts" icon="book" href="/concepts/data-types">
+    Understand Polars data types, expressions, and the lazy API in depth
+  </Card>
+  <Card title="Expressions" icon="function" href="/concepts/expressions">
+    Master the expression API — the core of every Polars transformation
+  </Card>
+  <Card title="I/O Guide" icon="database" href="/guides/io">
+    Read and write CSV, Parquet, JSON, databases, and cloud storage
+  </Card>
+  <Card title="API Reference" icon="code" href="/api/overview">
+    Full reference for DataFrame, Series, LazyFrame, and all functions
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>

@@ -1,0 +1,122 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Polars",
+  "projectDescription": "Polars is an extremely fast DataFrame library and query engine written in Rust, with bindings for Python, Rust, Node.js, and R.",
+  "theme": "palm",
+  "primaryColor": "#9c9c9c",
+  "lightColor": "#3e3d3d",
+  "darkColor": "#dbdada",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "User Guide",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "quickstart",
+              "installation"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/data-types",
+              "concepts/expressions",
+              "concepts/lazy-api"
+            ]
+          },
+          {
+            "group": "Working with Data",
+            "pages": [
+              "guides/transformations",
+              "guides/io",
+              "guides/sql"
+            ]
+          },
+          {
+            "group": "Advanced Usage",
+            "pages": [
+              "guides/streaming",
+              "guides/plugins",
+              "guides/performance"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Overview",
+            "pages": [
+              "api/overview"
+            ]
+          },
+          {
+            "group": "Data Structures",
+            "pages": [
+              "api/dataframe",
+              "api/series",
+              "api/lazyframe"
+            ]
+          },
+          {
+            "group": "Expressions & Functions",
+            "pages": [
+              "api/expressions",
+              "api/functions"
+            ]
+          },
+          {
+            "group": "I/O",
+            "pages": [
+              "api/io-read",
+              "api/io-scan"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Extremely fast query engine using Apache Arrow columnar format",
+    "Lazy and eager execution modes with automatic query optimization",
+    "Streaming support for datasets larger than available RAM",
+    "Powerful expression API for composable, readable data transformations",
+    "Multi-threaded execution with SIMD vectorization written in Rust",
+    "SQL interface via SQLContext for familiar query syntax",
+    "Multi-language support: Python, Rust, Node.js, and R",
+    "Rich I/O support: CSV, Parquet, JSON, IPC, Delta Lake, Iceberg, databases, cloud storage",
+    "Plugin system for extending Polars with custom Rust expressions and I/O"
+  ],
+  "publicApiSurface": [
+    "pl.DataFrame",
+    "pl.LazyFrame",
+    "pl.Series",
+    "pl.Expr",
+    "pl.col()",
+    "pl.lit()",
+    "pl.when().then().otherwise()",
+    "pl.read_csv() / pl.scan_csv()",
+    "pl.read_parquet() / pl.scan_parquet()",
+    "pl.read_json() / pl.scan_ndjson()",
+    "pl.read_ipc() / pl.scan_ipc()",
+    "pl.read_database() / pl.read_database_uri()",
+    "pl.concat()",
+    "pl.SQLContext",
+    "DataFrame.filter()",
+    "DataFrame.select()",
+    "DataFrame.with_columns()",
+    "DataFrame.group_by()",
+    "DataFrame.join()",
+    "DataFrame.sort()",
+    "DataFrame.pivot()",
+    "LazyFrame.collect()",
+    "LazyFrame.collect(engine='streaming')",
+    "pl.Config",
+    "pl.from_pandas() / DataFrame.to_pandas()",
+    "pl.from_arrow() / DataFrame.to_arrow()"
+  ]
+}

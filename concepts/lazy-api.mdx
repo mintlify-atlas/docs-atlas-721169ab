@@ -1,0 +1,219 @@
+---
+title: "Lazy API"
+description: "How the Polars lazy API defers execution, optimizes query plans, and enables streaming over datasets larger than memory."
+---
+
+Polars supports two modes of operation: **eager** and **lazy**.
+
+- In **eager** mode, each operation executes immediately and returns a result.
+- In **lazy** mode, operations build up a query plan that is only executed when you explicitly call `collect()`.
+
+Deferring execution until the full plan is known allows Polars to apply powerful optimizations that are impossible in eager mode. The lazy API is preferred in most production workflows.
+
+## Eager vs lazy execution
+
+<Tabs>
+  <Tab title="Eager (immediate)">
+    Each step runs immediately. Intermediate DataFrames are materialized at every step, even if much of the data will be discarded later.
+
+    ```python
+    import polars as pl
+
+    df = pl.read_csv("iris.csv")
+    df_small = df.filter(pl.col("sepal_length") > 5)
+    df_agg = df_small.group_by("species").agg(pl.col("sepal_width").mean())
+    print(df_agg)
+    ```
+
+    All rows are read from disk, filtered into `df_small`, and then aggregated. Any data filtered out was still loaded into memory unnecessarily.
+  </Tab>
+  <Tab title="Lazy (deferred)">
+    Operations are recorded as a query plan. No data is read until `collect()` is called, at which point Polars optimizes and executes the entire plan at once.
+
+    ```python
+    import polars as pl
+
+    q = (
+        pl.scan_csv("iris.csv")
+        .filter(pl.col("sepal_length") > 5)
+        .group_by("species")
+        .agg(pl.col("sepal_width").mean())
+    )
+
+    df = q.collect()
+    print(df)
+    ```
+
+    Polars reads only the rows and columns required by the query, reducing both memory usage and I/O.
+  </Tab>
+</Tabs>
+
+<Info>
+In many cases, the eager API calls the lazy API under the hood and immediately collects the result. This means query-plan optimizations still apply even in eager mode, though they are more limited because the full plan is not known ahead of time.
+</Info>
+
+## Creating a LazyFrame
+
+There are two main ways to obtain a `LazyFrame`:
+
+### Convert an existing DataFrame
+
+```python
+import polars as pl
+
+df = pl.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+lf = df.lazy()
+```
+
+### Scan a data source directly
+
+Scanning reads metadata only and defers actual I/O until `collect()`. This is the most memory-efficient approach for large files.
+
+```python
+import polars as pl
+
+# CSV
+lf = pl.scan_csv("data.csv")
+
+# Parquet
+lf = pl.scan_parquet("data.parquet")
+
+# Multiple files with globbing
+lf = pl.scan_parquet("data/*.parquet")
+
+# IPC / Feather
+lf = pl.scan_ipc("data.arrow")
+
+# NDJSON
+lf = pl.scan_ndjson("data.ndjson")
+```
+
+## Writing lazy queries
+
+Lazy queries are written with the same expression API used in eager mode. You chain operations on a `LazyFrame` just as you would on a `DataFrame`:
+
+```python
+import polars as pl
+
+q = (
+    pl.scan_csv("iris.csv")
+    .filter(pl.col("sepal_length") > 5)
+    .group_by("species")
+    .agg(pl.col("sepal_width").mean())
+)
+```
+
+At this point, `q` is a `LazyFrame` — a description of the query, not the result.
+
+## Query optimization
+
+When you call `collect()`, Polars runs the query plan through its optimizer before execution. The main optimizations are:
+
+<AccordionGroup>
+  <Accordion title="Predicate pushdown">
+    Filter conditions are pushed as early as possible in the plan — ideally directly into the file scan. Only rows matching the predicate are read from disk.
+
+    In the example above, `.filter(pl.col("sepal_length") > 5)` is applied during the CSV read, so rows with `sepal_length <= 5` are never loaded into memory.
+  </Accordion>
+  <Accordion title="Projection pushdown">
+    Only the columns required by downstream operations are read from the data source. Columns not referenced anywhere in the query are skipped at the scan stage.
+
+    If the query only uses `sepal_length`, `sepal_width`, and `species`, Polars will not read `petal_length` or `petal_width` from disk.
+  </Accordion>
+  <Accordion title="Common subexpression elimination (CSE)">
+    If the same expression is computed multiple times within a query, Polars computes it once and reuses the result. This avoids redundant work when the same column transformation appears in several places.
+  </Accordion>
+  <Accordion title="Expression parallelism">
+    Independent expressions within the same context are executed in parallel across available CPU cores.
+  </Accordion>
+</AccordionGroup>
+
+## Collecting results
+
+Call `.collect()` to execute the query and return a `DataFrame`:
+
+```python
+df = q.collect()
+```
+
+Polars optimizes the plan and executes it, returning the final result in memory.
+
+## Previewing the query plan with `explain()`
+
+Before collecting, you can ask Polars to describe the optimized query plan it intends to execute. This is useful for verifying that optimizations were applied and for debugging unexpected behavior.
+
+```python
+import polars as pl
+
+q = (
+    pl.scan_csv("iris.csv")
+    .filter(pl.col("sepal_length") > 5)
+    .group_by("species")
+    .agg(pl.col("sepal_width").mean())
+)
+
+print(q.explain())
+```
+
+The output shows the optimized plan. You should see predicate pushdown (`FILTER sepal_length > 5` pushed into the `CSV_SCAN` node) and projection pushdown (only the needed columns listed in the scan).
+
+### Visualizing expression expansion
+
+`explain()` also resolves expression expansion against a known schema, making it useful for understanding how wildcard and type-based expressions unfold:
+
+```python
+import polars as pl
+
+schema = pl.Schema(
+    {
+        "int_1": pl.Int16,
+        "int_2": pl.Int32,
+        "float_1": pl.Float64,
+        "float_2": pl.Float64,
+        "float_3": pl.Float64,
+    }
+)
+
+print(
+    pl.LazyFrame(schema=schema)
+    .select((pl.col(pl.Float64) * 1.1).name.suffix("*1.1"))
+    .explain()
+)
+```
+
+The plan reveals that `pl.col(pl.Float64)` expands to `float_1`, `float_2`, and `float_3` for this schema.
+
+## Streaming execution
+
+For datasets that do not fit in memory, Polars can execute the query in **streaming mode** — processing data in batches rather than loading it all at once.
+
+Pass `engine="streaming"` to `collect()`:
+
+```python
+import polars as pl
+
+q = (
+    pl.scan_csv("iris.csv")
+    .filter(pl.col("sepal_length") > 5)
+    .group_by("species")
+    .agg(pl.col("sepal_width").mean())
+)
+
+df = q.collect(engine="streaming")
+```
+
+<Note>
+Not all operations are implemented in a streaming manner. When an operation is not yet supported in the streaming engine, Polars falls back to the in-memory engine for that part of the query. You do not need to handle this explicitly; Polars manages the hybrid execution transparently.
+</Note>
+
+## When to use the lazy API
+
+| Situation | Recommendation |
+|---|---|
+| Processing large files (CSV, Parquet, etc.) | Use the lazy API with `scan_*` functions |
+| Building multi-step transformation pipelines | Use the lazy API for end-to-end optimization |
+| Exploratory work / checking intermediate results | Eager API is more convenient |
+| Datasets that exceed available memory | Use the lazy API with `engine="streaming"` |
+| Performance-critical production code | Prefer lazy; it enables the full optimizer |
+
+In general, prefer the lazy API unless you specifically need intermediate results or are doing exploratory analysis where the full query shape is not yet known.

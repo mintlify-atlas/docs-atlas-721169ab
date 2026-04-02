@@ -1,0 +1,381 @@
+---
+title: "Plugins & Extensions"
+description: "Extend Polars with expression plugins written in Rust and IO plugins for custom data sources."
+---
+
+Polars supports two types of plugins for extending its functionality:
+
+<CardGroup cols={2}>
+  <Card title="Expression plugins" icon="bolt">
+    Write Rust functions and register them as native Polars expressions. They run without GIL contention and benefit from the same optimizations and parallelism as built-in expressions.
+  </Card>
+  <Card title="IO plugins" icon="folder-open">
+    Register custom file formats as scan sources. IO plugins receive projection and predicate pushdown hints from the query optimizer and can integrate with the streaming engine.
+  </Card>
+</CardGroup>
+
+## Expression plugins
+
+Expression plugins are the preferred way to write user-defined functions (UDFs) in Polars. You compile a Rust function and register it with the Python library via `register_plugin_function`. At runtime, Polars dynamically links your function — no Python interpreter overhead, no GIL contention.
+
+Plugins share the same benefits as built-in expressions:
+
+- Query optimization (predicate pushdown, projection pushdown)
+- Parallelism across chunks
+- Rust-native performance
+
+<Note>
+  Expression plugins use the [`pyo3-polars`](https://crates.io/crates/pyo3-polars) crate, which provides the `#[polars_expr]` procedural macro and the `PolarsResult`, `Series`, and `Field` types needed to implement plugin functions.
+</Note>
+
+### Creating an expression plugin
+
+<Steps>
+  <Step title="Set up a Rust crate">
+    Create a new Rust library with `crate-type = ["cdylib"]` and add the required dependencies to `Cargo.toml`:
+
+    ```toml
+    [package]
+    name = "expression_lib"
+    version = "0.1.0"
+    edition = "2021"
+
+    [lib]
+    name = "expression_lib"
+    crate-type = ["cdylib"]
+
+    [dependencies]
+    polars = { version = "*" }
+    pyo3 = { version = "*", features = ["extension-module", "abi3-py310"] }
+    pyo3-polars = { version = "*", features = ["derive"] }
+    serde = { version = "*", features = ["derive"] }
+    ```
+  </Step>
+
+  <Step title="Write the Rust expression">
+    Annotate your function with `#[polars_expr(output_type=...)]`. The function must accept `inputs: &[Series]` as its first argument:
+
+    ```rust
+    // src/expressions.rs
+    use polars::prelude::*;
+    use pyo3_polars::derive::polars_expr;
+    use std::fmt::Write;
+
+    fn pig_latin_str(value: &str, output: &mut String) {
+        if let Some(first_char) = value.chars().next() {
+            write!(output, "{}{}ay", &value[1..], first_char).unwrap()
+        }
+    }
+
+    #[polars_expr(output_type=String)]
+    fn pig_latinnify(inputs: &[Series]) -> PolarsResult<Series> {
+        let ca = inputs[0].str()?;
+        let out: StringChunked = ca.apply_into_string_amortized(pig_latin_str);
+        Ok(out.into_series())
+    }
+    ```
+
+    <Note>
+      `apply_into_string_amortized` reuses the same `String` buffer across rows, avoiding per-row allocation. For multi-input elementwise plugins that return strings, see `binary_elementwise_into_string_amortized` in `polars::prelude::arity`.
+    </Note>
+  </Step>
+
+  <Step title="Create the Python package">
+    Create a Python package with the same name as `lib.name` in `Cargo.toml`. The directory structure should look like this:
+
+    ```
+    ├── expression_lib/      # name must match "lib.name" in Cargo.toml
+    │   └── __init__.py
+    ├── src/
+    │   ├── lib.rs
+    │   └── expressions.rs
+    ├── Cargo.toml
+    └── pyproject.toml
+    ```
+  </Step>
+
+  <Step title="Register the function with Polars">
+    In `expression_lib/__init__.py`, use `register_plugin_function` to expose the Rust function as a Python expression. Setting `is_elementwise=True` allows Polars to batch the function across partitions:
+
+    ```python
+    # expression_lib/__init__.py
+    from pathlib import Path
+    from typing import TYPE_CHECKING
+
+    import polars as pl
+    from polars.plugins import register_plugin_function
+    from polars._typing import IntoExpr
+
+    PLUGIN_PATH = Path(__file__).parent
+
+    def pig_latinnify(expr: IntoExpr) -> pl.Expr:
+        """Pig-latinnify expression."""
+        return register_plugin_function(
+            plugin_path=PLUGIN_PATH,
+            function_name="pig_latinnify",
+            args=expr,
+            is_elementwise=True,
+        )
+    ```
+  </Step>
+
+  <Step title="Build and install the plugin">
+    Install [`maturin`](https://github.com/PyO3/maturin) and build the shared library:
+
+    ```bash
+    pip install maturin
+    maturin develop --release
+    ```
+
+    The plugin is now ready to use:
+
+    ```python
+    import polars as pl
+    from expression_lib import pig_latinnify
+
+    df = pl.DataFrame({"convert": ["pig", "latin", "is", "silly"]})
+    out = df.with_columns(pig_latin=pig_latinnify("convert"))
+    ```
+  </Step>
+</Steps>
+
+### Custom namespaces
+
+You can register a custom expression namespace so users call plugins with method syntax:
+
+```python
+import polars as pl
+
+out = df.with_columns(
+    pig_latin=pl.col("convert").language.pig_latinnify(),
+)
+```
+
+See [`polars.api.register_expr_namespace`](https://docs.pola.rs/api/python/stable/reference/api/polars.api.register_expr_namespace.html) for details.
+
+### Passing keyword arguments
+
+To accept keyword arguments, define a Rust struct that derives `serde::Deserialize` and add it as the second parameter of your plugin function:
+
+```rust
+use serde::Deserialize;
+use polars::prelude::*;
+use pyo3_polars::derive::polars_expr;
+use std::fmt::Write;
+
+#[derive(Deserialize)]
+pub struct MyKwargs {
+    float_arg: f64,
+    integer_arg: i64,
+    string_arg: String,
+    boolean_arg: bool,
+}
+
+#[polars_expr(output_type=String)]
+fn append_kwargs(input: &[Series], kwargs: MyKwargs) -> PolarsResult<Series> {
+    let input = &input[0];
+    let input = input.cast(&DataType::String)?;
+    let ca = input.str().unwrap();
+
+    Ok(ca
+        .apply_into_string_amortized(|val, buf| {
+            write!(
+                buf,
+                "{}-{}-{}-{}-{}",
+                val, kwargs.float_arg, kwargs.integer_arg, kwargs.string_arg, kwargs.boolean_arg
+            )
+            .unwrap()
+        })
+        .into_series())
+}
+```
+
+Pass the kwargs dictionary from the Python side via `register_plugin_function`:
+
+```python
+def append_args(
+    expr: IntoExpr,
+    float_arg: float,
+    integer_arg: int,
+    string_arg: str,
+    boolean_arg: bool,
+) -> pl.Expr:
+    return register_plugin_function(
+        plugin_path=PLUGIN_PATH,
+        function_name="append_kwargs",
+        args=expr,
+        kwargs={
+            "float_arg": float_arg,
+            "integer_arg": integer_arg,
+            "string_arg": string_arg,
+            "boolean_arg": boolean_arg,
+        },
+        is_elementwise=True,
+    )
+```
+
+### Dynamic output types
+
+When the output type depends on the input types, use `output_type_func` instead of `output_type`. The function receives the input `Field` slice and returns the output `Field`:
+
+```rust
+use polars_plan::dsl::FieldsMapper;
+
+fn haversine_output(input_fields: &[Field]) -> PolarsResult<Field> {
+    FieldsMapper::new(input_fields).map_to_float_dtype()
+}
+
+#[polars_expr(output_type_func=haversine_output)]
+fn haversine(inputs: &[Series]) -> PolarsResult<Series> {
+    let out = match inputs[0].dtype() {
+        DataType::Float32 => {
+            let start_lat = inputs[0].f32().unwrap();
+            let start_long = inputs[1].f32().unwrap();
+            let end_lat = inputs[2].f32().unwrap();
+            let end_long = inputs[3].f32().unwrap();
+            crate::distances::naive_haversine(start_lat, start_long, end_lat, end_long)?
+                .into_series()
+        }
+        DataType::Float64 => {
+            let start_lat = inputs[0].f64().unwrap();
+            let start_long = inputs[1].f64().unwrap();
+            let end_lat = inputs[2].f64().unwrap();
+            let end_long = inputs[3].f64().unwrap();
+            crate::distances::naive_haversine(start_lat, start_long, end_lat, end_long)?
+                .into_series()
+        }
+        _ => polars_bail!(InvalidOperation: "only supported for float types"),
+    };
+    Ok(out)
+}
+```
+
+## IO plugins
+
+IO plugins let you register custom file formats as lazy scan sources. They receive query optimizer hints — projection pushdown, predicate pushdown, row limits, and batch size — so they integrate cleanly with the Polars execution model, including the streaming engine.
+
+Data transfer uses Arrow FFI (zero-copy), so the GIL is only held briefly at the handoff point.
+
+### When to use IO plugins
+
+Use an IO plugin when:
+
+- You have a file format not natively supported by Polars
+- You want predicate and projection pushdown for your custom source
+- You want your source to work with the streaming engine
+- The source data is produced from Rust/C++ and you want zero-copy transfer
+
+### Writing an IO plugin
+
+An IO plugin has two parts: an outer function that calls `register_io_source`, and an inner generator function that yields `pl.DataFrame` batches.
+
+**Parse the schema:**
+
+```python
+import polars as pl
+
+def parse_schema(csv_str: str) -> pl.Schema:
+    first_line = csv_str.split("\n")[0]
+    return pl.Schema({k: pl.String for k in first_line.split(",")})
+```
+
+**Write the scan function:**
+
+The generator passed to `register_io_source` must accept these arguments:
+
+- `with_columns` — columns to project; return only these if set
+- `predicate` — a Polars expression to filter rows
+- `n_rows` — stop after materializing this many rows
+- `batch_size` — hint for the preferred batch size
+
+```python
+import csv
+import io
+from typing import Iterator
+from polars.io.plugins import register_io_source
+
+def my_scan_csv(csv_str: str) -> pl.LazyFrame:
+    schema = parse_schema(csv_str)
+
+    def source_generator(
+        with_columns: list[str] | None,
+        predicate: pl.Expr | None,
+        n_rows: int | None,
+        batch_size: int | None,
+    ) -> Iterator[pl.DataFrame]:
+        if batch_size is None:
+            batch_size = 100
+
+        reader = csv.reader(io.StringIO(csv_str), delimiter=",")
+        _ = next(reader)  # skip header
+
+        while n_rows is None or n_rows > 0:
+            if n_rows is not None:
+                batch_size = min(batch_size, n_rows)
+
+            rows = []
+            for _ in range(batch_size):
+                try:
+                    row = next(reader)
+                except StopIteration:
+                    n_rows = 0
+                    break
+                rows.append(row)
+
+            df = pl.from_records(rows, schema=schema, orient="row")
+            n_rows -= df.height
+
+            if with_columns is not None:
+                df = df.select(with_columns)
+
+            if predicate is not None:
+                df = df.filter(predicate)
+
+            yield df
+
+    return register_io_source(io_source=source_generator, schema=schema)
+```
+
+**Use the custom source:**
+
+```python
+csv_str = """a,b,c,d
+1,2,3,4
+9,10,11,2
+1,2,3,4
+1,122,3,4"""
+
+# Full scan
+print(my_scan_csv(csv_str).collect())
+
+# With early stopping (n_rows hint passed to generator)
+print(my_scan_csv(csv_str).head(2).collect())
+```
+
+## Community plugins
+
+Several community plugins demonstrate real-world use of the expression plugin API:
+
+<AccordionGroup>
+  <Accordion title="Various utilities">
+    - [polars-xdt](https://github.com/pola-rs/polars-xdt) — extra datetime-related functionality
+    - [polars-hash](https://github.com/ion-elgreco/polars-hash) — stable non-cryptographic and cryptographic hashing
+  </Accordion>
+  <Accordion title="Data science">
+    - [polars-distance](https://github.com/ion-elgreco/polars-distance) — pairwise distance functions
+    - [polars-ds](https://github.com/abstractqqq/polars_ds_extension) — common numerical/string data analysis
+  </Accordion>
+  <Accordion title="Geospatial">
+    - [polars-st](https://github.com/Oreilles/polars-st) — spatial operations (like Shapely/GeoPandas)
+    - [polars-reverse-geocode](https://github.com/MarcoGorelli/polars-reverse-geocode) — offline reverse geocoder
+    - [polars-h3](https://github.com/Filimoa/polars-h3) — H3 discrete global grid system support
+  </Accordion>
+</AccordionGroup>
+
+## Further reading
+
+- [pyo3-polars crate on crates.io](https://crates.io/crates/pyo3-polars)
+- [Full derive_expression example](https://github.com/pola-rs/pyo3-polars/tree/main/example/derive_expression)
+- [Polars plugins tutorial](https://marcogorelli.github.io/polars-plugins-tutorial/) — minimal worked examples
+- [cookiecutter-polars-plugin](https://github.com/MarcoGorelli/cookiecutter-polars-plugins) — project template
+- [Rust IO plugin example](https://github.com/pola-rs/pyo3-polars/tree/main/example/io_plugin)

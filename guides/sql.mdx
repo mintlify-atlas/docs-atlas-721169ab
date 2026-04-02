@@ -1,0 +1,393 @@
+---
+title: "SQL Interface"
+description: "Use SQLContext to run SQL queries against Polars DataFrames and LazyFrames."
+---
+
+Polars provides a SQL interface through `SQLContext`. Rather than running queries in a separate engine, Polars translates SQL into its native expression API and executes them with full query planning. This means SQL queries benefit from the same predicate pushdown, projection pushdown, and parallelism as hand-written expression code.
+
+<Note>
+  Polars follows PostgreSQL syntax and function behaviour where possible. New features are typically added to the expression API first; SQL support follows. If you need a feature that is not yet available in SQL, use the expression API directly.
+</Note>
+
+---
+
+## SQLContext
+
+`SQLContext` is the entry point for all SQL operations. It maintains a registry of named DataFrames and LazyFrames and translates SQL queries against them.
+
+```python
+import polars as pl
+
+ctx = pl.SQLContext()
+```
+
+### Registering DataFrames
+
+There are several ways to register frames at construction time:
+
+```python
+import polars as pl
+
+df = pl.DataFrame({"a": [1, 2, 3]})
+lf = pl.LazyFrame({"b": [4, 5, 6]})
+
+# Register all LazyFrame and DataFrame objects in the global namespace
+ctx = pl.SQLContext(register_globals=True)
+
+# Register via an explicit dict mapping
+ctx = pl.SQLContext(frames={"table_one": df, "table_two": lf})
+
+# Register as kwargs (identifier name = variable name)
+ctx = pl.SQLContext(df=df, lf=lf)
+```
+
+You can also register frames after construction:
+
+```python
+# Register a single frame
+ctx.register("my_table", lf)
+
+# Register multiple frames at once
+ctx.register_many(sales=sales_df, products=products_lf)
+
+# Register all frames in the global namespace
+ctx.register_globals()
+
+# Unregister a frame
+ctx.unregister("my_table")
+```
+
+### Registering Pandas DataFrames
+
+Convert a Pandas DataFrame to Polars before registering it:
+
+```python
+import pandas as pd
+import polars as pl
+
+df_pandas = pd.DataFrame({"c": [7, 8, 9]})
+ctx = pl.SQLContext(df_pandas=pl.from_pandas(df_pandas))
+```
+
+<Note>
+  Converting a Pandas DataFrame backed by NumPy triggers a full data copy. If the Pandas DataFrame is already backed by Arrow, the conversion is close to zero-cost.
+</Note>
+
+---
+
+## Executing queries
+
+SQL queries are always executed in lazy mode internally. Use one of the following patterns to get results:
+
+<Tabs>
+  <Tab title="eager=True on execute">
+    Pass `eager=True` to `ctx.execute()` to collect the result immediately:
+
+    ```python
+    import polars as pl
+
+    pokemon = pl.scan_csv("docs/assets/data/pokemon.csv")
+    with pl.SQLContext(register_globals=True, eager=True) as ctx:
+        df_small = ctx.execute("SELECT * FROM pokemon LIMIT 5")
+        print(df_small)
+    ```
+  </Tab>
+  <Tab title="Collect the LazyFrame">
+    `ctx.execute()` returns a `LazyFrame` by default. Call `.collect()` on it:
+
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame({"a": [1, 2, 3]})
+    ctx = pl.SQLContext(my_table=df)
+
+    result = ctx.execute("SELECT * FROM my_table WHERE a > 1").collect()
+    print(result)
+    ```
+  </Tab>
+  <Tab title="eager_execution on SQLContext">
+    Set `eager_execution=True` on the context so that every `execute` call collects automatically:
+
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame({"a": [1, 2, 3]})
+    ctx = pl.SQLContext(my_table=df, eager_execution=True)
+
+    result = ctx.execute("SELECT * FROM my_table")
+    print(result)
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## SELECT
+
+The `SELECT` statement retrieves data from a registered table.
+
+```python
+import polars as pl
+
+df = pl.DataFrame(
+    {
+        "country": ["USA", "USA", "USA", "USA", "USA", "Netherlands"],
+        "city": [
+            "New York",
+            "Los Angeles",
+            "Chicago",
+            "Houston",
+            "Phoenix",
+            "Amsterdam",
+        ],
+        "population": [8399000, 3997000, 2705000, 2320000, 1680000, 900000],
+    }
+)
+
+ctx = pl.SQLContext(population=df, eager=True)
+print(ctx.execute("SELECT * FROM population"))
+```
+
+### GROUP BY
+
+```python
+result = ctx.execute(
+    """
+    SELECT country, AVG(population) AS avg_population
+    FROM population
+    GROUP BY country
+    """
+)
+print(result)
+```
+
+### ORDER BY
+
+```python
+result = ctx.execute(
+    """
+    SELECT city, population
+    FROM population
+    ORDER BY population
+    """
+)
+print(result)
+```
+
+### WHERE with functions
+
+Polars SQL supports a broad range of functions. The example below uses `STARTS_WITH` to filter rows:
+
+```python
+result = ctx.execute(
+    """
+    SELECT city, population
+    FROM population
+    WHERE STARTS_WITH(country, 'U')
+    """
+)
+print(result)
+```
+
+Supported function categories include:
+
+- **Mathematical**: `ABS`, `EXP`, `LOG`, `ASIN`, `ACOS`, `ATAN`, etc.
+- **String**: `LOWER`, `UPPER`, `LTRIM`, `RTRIM`, `STARTS_WITH`, `ENDS_WITH`
+- **Aggregation**: `SUM`, `AVG`, `MIN`, `MAX`, `COUNT`, `STDDEV`, `FIRST`, etc.
+- **Array**: `EXPLODE`, `UNNEST`, `ARRAY_SUM`, `ARRAY_REVERSE`, etc.
+
+### JOIN in SQL
+
+Register additional DataFrames and join them in the query:
+
+```python
+income = pl.DataFrame(
+    {
+        "country": ["USA", "USA", "USA", "USA", "Netherlands", "Netherlands", "Netherlands"],
+        "city": ["New York", "Los Angeles", "Chicago", "Houston", "Amsterdam", "Rotterdam", "Utrecht"],
+        "income": [55000, 62000, 48000, 52000, 42000, 38000, 41000],
+    }
+)
+
+ctx.register_many(income=income)
+
+result = ctx.execute(
+    """
+    SELECT income.*, population.population
+    FROM population
+    LEFT JOIN income ON population.city = income.city
+    """
+)
+print(result)
+```
+
+---
+
+## CTEs (Common Table Expressions)
+
+Use `WITH ... AS` to define named subqueries that can be referenced later in the same query:
+
+```python
+import polars as pl
+
+ctx = pl.SQLContext()
+df = pl.LazyFrame(
+    {"name": ["Alice", "Bob", "Charlie", "David"], "age": [25, 30, 35, 40]}
+)
+ctx.register("my_table", df)
+
+result = ctx.execute(
+    """
+    WITH older_people AS (
+        SELECT * FROM my_table WHERE age > 30
+    )
+    SELECT * FROM older_people WHERE STARTS_WITH(name, 'C')
+    """,
+    eager=True,
+)
+print(result)
+```
+
+---
+
+## CREATE TABLE
+
+`CREATE TABLE ... AS SELECT ...` materialises a query result as a new registered table within the `SQLContext`. It does not write to disk.
+
+```python
+import polars as pl
+
+data = {"name": ["Alice", "Bob", "Charlie", "David"], "age": [25, 30, 35, 40]}
+df = pl.LazyFrame(data)
+
+ctx = pl.SQLContext(my_table=df, eager=True)
+
+ctx.execute(
+    """
+    CREATE TABLE older_people
+    AS
+    SELECT * FROM my_table WHERE age > 30
+    """
+)
+
+# The new table is now queryable
+print(ctx.execute("SELECT * FROM older_people"))
+```
+
+---
+
+## SHOW TABLES
+
+List all tables registered in the current `SQLContext`:
+
+```python
+import polars as pl
+
+df1 = pl.LazyFrame(
+    {"name": ["Alice", "Bob", "Charlie", "David"], "age": [25, 30, 35, 40]}
+)
+df2 = pl.LazyFrame(
+    {"name": ["Ellen", "Frank", "Gina", "Henry"], "age": [45, 50, 55, 60]}
+)
+
+ctx = pl.SQLContext(mytable1=df1, mytable2=df2)
+tables = ctx.execute("SHOW TABLES", eager=True)
+print(tables)
+```
+
+---
+
+## Table functions
+
+Instead of registering a DataFrame first, you can read files directly inside a SQL query using `read_csv`, `read_parquet`, `read_json`, or `read_ipc` table functions:
+
+```python
+import polars as pl
+
+ctx = pl.SQLContext(eager=True)
+
+result = ctx.execute(
+    """
+    SELECT *
+    FROM read_csv('docs/assets/data/iris.csv')
+    """
+)
+print(result)
+```
+
+---
+
+## Querying multiple sources
+
+SQL makes it straightforward to join data from heterogeneous sources — lazy CSV scans, lazy NDJSON scans, and in-memory Pandas DataFrames can all be queried together:
+
+```python
+import polars as pl
+import pandas as pd
+
+sales_data = pd.DataFrame(
+    {
+        "product_id": [1, 2, 3, 4, 5],
+        "sales": [100, 200, 150, 250, 300],
+    }
+)
+
+with pl.SQLContext(
+    products_masterdata=pl.scan_csv("products_masterdata.csv"),
+    products_categories=pl.scan_ndjson("products_categories.json"),
+    sales_data=pl.from_pandas(sales_data),
+    eager=True,
+) as ctx:
+    query = """
+    SELECT
+        product_id,
+        product_name,
+        category,
+        sales
+    FROM
+        products_masterdata
+    LEFT JOIN products_categories USING (product_id)
+    LEFT JOIN sales_data USING (product_id)
+    """
+    print(ctx.execute(query))
+```
+
+<Tip>
+  Lazy sources such as `scan_csv` and `scan_ndjson` allow Polars to push down filters from the SQL `WHERE` clause, so only the rows and columns actually needed are read from disk.
+</Tip>
+
+---
+
+## Using `pl.sql_expr` inline
+
+`pl.sql_expr` lets you embed a single SQL expression inside a Polars expression chain without setting up a `SQLContext`:
+
+```python
+import polars as pl
+
+df = pl.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6]})
+
+result = df.select(
+    pl.sql_expr("a + b").alias("sum_ab"),
+    pl.sql_expr("a * 2").alias("double_a"),
+)
+print(result)
+```
+
+This is useful for quickly translating an existing SQL expression into a Polars expression context without rewriting the full expression API.
+
+---
+
+## Supported SQL statements
+
+| Statement | Supported |
+|---|---|
+| `SELECT` with `WHERE`, `ORDER BY`, `LIMIT`, `GROUP BY`, `UNION`, `JOIN` | Yes |
+| `CREATE TABLE ... AS ...` | Yes |
+| `WITH ... AS` (CTEs) | Yes |
+| `EXPLAIN SELECT ...` | Yes |
+| `SHOW TABLES` | Yes |
+| `DROP TABLE` | Yes |
+| `TRUNCATE TABLE` | Yes |
+| `INSERT`, `UPDATE`, `DELETE` | No |
+| `ANALYZE` | No |

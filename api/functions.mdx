@@ -1,0 +1,394 @@
+---
+title: "Functions"
+description: "Reference for top-level pl.* functions — column selection, literals, conditionals, aggregation, range generation, string utilities, and more."
+---
+
+Polars exposes many free functions directly under `import polars as pl`. These are the
+building blocks for constructing expressions and transforming data without calling
+methods on a `DataFrame` or `Series` directly.
+
+---
+
+## `pl.col`
+
+```python
+pl.col(
+    name: str | PolarsDataType | PythonDataType | Iterable[str | PolarsDataType | PythonDataType],
+    *more_names: str | PolarsDataType | PythonDataType,
+) -> Expr
+```
+
+Create one or more column expressions.
+
+```python
+pl.col("price")                # single column
+pl.col("price", "qty")         # two columns
+pl.col(["price", "qty"])       # list syntax
+
+pl.col(pl.Float64)             # all Float64 columns
+pl.col(pl.Int32, pl.Int64)     # all Int32 and Int64 columns
+
+pl.col("^price_.*$")           # regex: columns starting with "price_"
+
+# Wildcard — all columns
+pl.col("*")
+pl.all()   # equivalent shorthand
+```
+
+---
+
+## `pl.lit`
+
+```python
+def lit(
+    value: Any,
+    dtype: PolarsDataType | DataTypeExpr | None = None,
+    *,
+    allow_object: bool = False,
+) -> Expr
+```
+
+Wrap a scalar, list, or `Series` as a literal expression.
+
+```python
+pl.lit(1)
+pl.lit(3.14)
+pl.lit("hello")
+pl.lit(None)
+pl.lit([1, 2, 3])                    # List literal
+pl.lit(pl.Series([10, 20, 30]))      # Series literal
+pl.lit(1, dtype=pl.Float32)          # with explicit dtype
+```
+
+---
+
+## `pl.when` / `.then` / `.otherwise`
+
+```python
+def when(
+    *predicates: IntoExprColumn | Iterable[IntoExprColumn] | bool,
+    **constraints: Any,
+) -> When
+```
+
+Conditional expression. Chain `.then(value).otherwise(default)`.
+Multiple `.when().then()` branches are supported.
+
+```python
+pl.when(pl.col("score") >= 90).then(pl.lit("A")) \
+  .when(pl.col("score") >= 80).then(pl.lit("B")) \
+  .otherwise(pl.lit("C"))
+```
+
+```python
+# Inside DataFrame.with_columns
+df.with_columns(
+    grade=pl.when(pl.col("score") >= 90).then("A")
+           .when(pl.col("score") >= 80).then("B")
+           .otherwise("C")
+)
+```
+
+<Warning>
+Polars evaluates **all** branches in parallel before filtering. Each branch expression
+must be independently valid, regardless of the predicate.
+</Warning>
+
+---
+
+## `pl.concat`
+
+```python
+def concat(
+    items: Iterable[DataFrame | LazyFrame | Series | Expr],
+    *,
+    how: ConcatMethod = "vertical",
+    rechunk: bool = False,
+    parallel: bool = True,
+) -> DataFrame | LazyFrame | Series | Expr
+```
+
+Concatenate multiple frames or series.
+
+`how` accepts `'vertical'` (stack rows), `'vertical_relaxed'` (relax dtypes),
+`'horizontal'` (side-by-side), `'diagonal'` (union of schemas), or `'align'`
+(align on common keys).
+
+```python
+combined = pl.concat([df1, df2])                     # stack vertically
+wide = pl.concat([df1, df2], how="horizontal")       # side by side
+```
+
+---
+
+## Horizontal aggregation
+
+These functions operate **across columns** (row-wise), returning one value per row.
+
+```python
+def all_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr
+def any_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr
+def sum_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr
+def mean_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr
+def min_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr
+def max_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr
+def cum_sum_horizontal(*exprs: IntoExpr | Iterable[IntoExpr]) -> Expr
+```
+
+```python
+df.with_columns(
+    any_flag=pl.any_horizontal("flag_a", "flag_b", "flag_c"),
+    row_sum=pl.sum_horizontal("jan", "feb", "mar"),
+    row_max=pl.max_horizontal(pl.col("^q[1-4]$")),
+)
+```
+
+---
+
+## `pl.int_range`
+
+```python
+def int_range(
+    start: int | IntoExprColumn = 0,
+    end: int | IntoExprColumn | None = None,
+    step: int = 1,
+    *,
+    dtype: PolarsIntegerType | DataTypeExpr = Int64,
+    eager: bool = False,
+) -> Expr | Series
+```
+
+Generate an integer range. When `eager=True` returns a `Series`; otherwise returns an
+`Expr`.
+
+```python
+pl.int_range(5)           # 0, 1, 2, 3, 4 (Expr)
+pl.int_range(1, 10, 2)    # 1, 3, 5, 7, 9
+pl.int_range(5, eager=True)   # Series
+pl.int_range(pl.len())    # 0..n−1 row index expression
+```
+
+---
+
+## `pl.arange`
+
+```python
+def arange(
+    start: int | IntoExprColumn = 0,
+    end: int | IntoExprColumn | None = None,
+    step: int = 1,
+    *,
+    dtype: PolarsIntegerType | DataTypeExpr = Int64,
+    eager: bool = False,
+) -> Expr | Series
+```
+
+Alias for `int_range`. Kept for backwards compatibility.
+
+---
+
+## `pl.date_range`
+
+```python
+def date_range(
+    start: date | datetime | IntoExprColumn,
+    end: date | datetime | IntoExprColumn,
+    interval: str | timedelta = "1d",
+    *,
+    closed: ClosedInterval = "both",
+    eager: bool = False,
+) -> Series | Expr
+```
+
+Generate a range of dates (or datetimes).
+
+The `interval` string uses Polars duration language: `"1d"`, `"1w"`, `"1mo"`, `"1y"`,
+`"6h"`, `"30m"`, `"1s"` etc.
+`closed` controls whether the endpoints are included: `'both'`, `'left'`, `'right'`, `'none'`.
+
+```python
+from datetime import date
+
+pl.date_range(date(2024, 1, 1), date(2024, 12, 31), "1mo", eager=True)
+pl.date_range(date(2024, 1, 1), date(2024, 1, 7), "1d", eager=True)
+
+# Inside a select for per-row date ranges with date columns
+df.select(
+    pl.date_range(pl.col("start"), pl.col("end"), "1d")
+)
+```
+
+---
+
+## `pl.concat_str`
+
+```python
+def concat_str(
+    exprs: IntoExpr | Iterable[IntoExpr],
+    *more_exprs: IntoExpr,
+    separator: str = "",
+    ignore_nulls: bool = False,
+) -> Expr
+```
+
+Horizontally concatenate columns into a single `String` column. Non-string columns are
+cast to `String` first.
+
+```python
+df.with_columns(
+    full_name=pl.concat_str(["first", "last"], separator=" "),
+)
+
+df.with_columns(
+    label=pl.concat_str(
+        pl.col("city"), pl.lit(", "), pl.col("country")
+    )
+)
+```
+
+---
+
+## `pl.format`
+
+```python
+def format(f_string: str, *args: IntoExpr) -> Expr
+```
+
+Format a string template where `{}` placeholders are filled by the given expressions.
+
+```python
+df.with_columns(
+    description=pl.format("{} (age {})", pl.col("name"), pl.col("age"))
+)
+# "Alice (age 25)", "Bob (age 30)", ...
+```
+
+---
+
+## `pl.fold`
+
+```python
+def fold(
+    acc: IntoExpr,
+    function: Callable[[Series, Series], Series],
+    exprs: Sequence[Expr | str] | Expr,
+    *,
+    returns_scalar: bool = False,
+    return_dtype: PolarsDataType | None = None,
+) -> Expr
+```
+
+Accumulate over multiple columns row-wise using a left fold. The `acc` expression
+provides the initial accumulator value; `function` applies `(acc, next_col) -> new_acc`.
+
+```python
+# Sum all columns together (alternative to sum_horizontal)
+df.select(
+    pl.fold(
+        acc=pl.lit(0),
+        function=lambda acc, x: acc + x,
+        exprs=pl.col("^col_.*$"),
+    ).alias("row_sum")
+)
+```
+
+---
+
+## `pl.reduce`
+
+```python
+def reduce(
+    function: Callable[[Series, Series], Series],
+    exprs: Sequence[Expr | str] | Expr,
+    *,
+    returns_scalar: bool = False,
+    return_dtype: PolarsDataType | None = None,
+) -> Expr
+```
+
+Like `fold` but the first expression is used as the initial accumulator.
+
+```python
+df.select(
+    pl.reduce(lambda acc, x: acc + x, pl.col("^q[1-4]$")).alias("total")
+)
+```
+
+---
+
+## `pl.struct`
+
+```python
+def struct(
+    *exprs: IntoExpr | Iterable[IntoExpr],
+    schema: SchemaDict | None = None,
+    eager: bool = False,
+    **named_exprs: IntoExpr,
+) -> Expr | Series
+```
+
+Pack multiple columns into a single `Struct` column.
+
+```python
+df.select(
+    pl.struct("lat", "lon").alias("coordinates")
+)
+
+df.select(
+    pl.struct(name=pl.col("first") + " " + pl.col("last"), age="age")
+)
+```
+
+---
+
+## `pl.sql_expr`
+
+```python
+def sql_expr(sql: str | Sequence[str]) -> Expr | list[Expr]
+```
+
+Parse a SQL fragment into a Polars `Expr`. Useful for embedding SQL syntax directly
+inside a Polars expression context.
+
+```python
+df.select(pl.sql_expr("price * 1.1 AS price_inc"))
+df.filter(pl.sql_expr("city IN ('London', 'Tokyo')"))
+df.with_columns(pl.sql_expr("CASE WHEN score > 90 THEN 'A' ELSE 'B' END AS grade"))
+```
+
+---
+
+## `pl.set_random_seed`
+
+```python
+def set_random_seed(seed: int) -> None
+```
+
+Set the global random seed used by Polars for reproducible random sampling and shuffling.
+
+```python
+pl.set_random_seed(42)
+df.sample(n=100)
+```
+
+---
+
+## Other commonly used functions
+
+| Function | Signature | Description |
+|----------|-----------|-------------|
+| `pl.len` | `len() -> Expr` | Count of rows in the current context |
+| `pl.count` | `count(*columns: str) -> Expr` | Non-null count |
+| `pl.sum` | `sum(column: str) -> Expr` | Column sum (top-level shorthand) |
+| `pl.mean` | `mean(*columns: str) -> Expr` | Column mean |
+| `pl.min` | `min(*columns: str) -> Expr` | Column min |
+| `pl.max` | `max(*columns: str) -> Expr` | Column max |
+| `pl.std` | `std(column: str, ddof: int = 1) -> Expr` | Std dev |
+| `pl.var` | `var(column: str, ddof: int = 1) -> Expr` | Variance |
+| `pl.first` | `first(*columns: str) -> Expr` | First value(s) |
+| `pl.last` | `last(*columns: str) -> Expr` | Last value(s) |
+| `pl.nth` | `nth(*indices: int \| Sequence[int]) -> Expr` | Columns at positions |
+| `pl.coalesce` | `coalesce(*exprs: IntoExpr) -> Expr` | First non-null value |
+| `pl.arg_where` | `arg_where(condition: Expr \| Series) -> Expr` | Indices where condition is true |
+| `pl.corr` | `corr(a, b, method)` | Correlation between two columns |
+| `pl.cov` | `cov(a, b, ddof)` | Covariance between two columns |

@@ -1,0 +1,336 @@
+---
+title: "Expressions"
+description: "How Polars expressions work, the expression API, execution contexts, and expression expansion."
+---
+
+Polars has developed its own Domain Specific Language (DSL) for transforming data. At the heart of this DSL are **expressions** and **contexts**.
+
+## What is an expression?
+
+An expression is a **lazy representation of a data transformation**. Expressions are modular and composable — you build complex transformations from simpler ones, and Polars' query engine can optimize and parallelize them before any data is touched.
+
+Here is a simple expression that computes Body Mass Index:
+
+```python
+import polars as pl
+
+bmi_expr = pl.col("weight") / (pl.col("height") ** 2)
+print(bmi_expr)
+```
+
+This creates a description of the computation, not the result. No data is read or computed yet. That happens inside a **context**.
+
+<Tip>
+Because expressions are pure descriptions of transformations, you can store them in variables, compose them, and reuse them across multiple queries.
+</Tip>
+
+## Expression building blocks
+
+### `pl.col()` — selecting columns
+
+`pl.col()` is the most common expression entry point. It selects one or more columns by name or by data type.
+
+```python
+import polars as pl
+
+# Select a single column
+pl.col("weight")
+
+# Select multiple columns by name
+pl.col("weight", "height")
+
+# Select all columns of a specific data type
+pl.col(pl.Float64)
+
+# Select all columns
+pl.all()
+```
+
+### `pl.lit()` — literal values
+
+`pl.lit()` wraps a scalar value as an expression. Literals are broadcast to match the length of other columns in the same context.
+
+```python
+pl.lit(25)          # integer literal
+pl.lit(3.14)        # float literal
+pl.lit("unknown")   # string literal
+```
+
+### Arithmetic operators
+
+Standard Python arithmetic operators work directly on expressions and produce new expressions:
+
+```python
+bmi = pl.col("weight") / (pl.col("height") ** 2)
+scaled = pl.col("value") * 1.1 + pl.lit(5)
+diff = pl.col("a") - pl.col("b")
+```
+
+### Logical operators
+
+Boolean expressions can be combined with `&` (and), `|` (or), and `~` (not):
+
+```python
+tall_and_heavy = (pl.col("height") > 1.8) & (pl.col("weight") > 80)
+either = (pl.col("a") > 0) | (pl.col("b") > 0)
+not_null = ~pl.col("score").is_null()
+```
+
+### String operations — `.str`
+
+The `.str` accessor exposes string-specific methods:
+
+```python
+# Convert to uppercase
+pl.col("name").str.to_uppercase()
+
+# Check containment
+pl.col("email").str.contains("@example.com")
+
+# Extract with regex
+pl.col("text").str.extract(r"(\d{4})", group_index=1)
+
+# Split into a list
+pl.col("csv_row").str.split(",")
+
+# Parse a date from a string
+pl.col("date_str").str.to_date("%Y-%m-%d")
+```
+
+### Temporal operations — `.dt`
+
+The `.dt` accessor exposes methods for date and datetime columns:
+
+```python
+# Extract year, month, day
+pl.col("birthdate").dt.year()
+pl.col("birthdate").dt.month()
+pl.col("birthdate").dt.day()
+
+# Truncate to a time unit
+pl.col("timestamp").dt.truncate("1h")
+
+# Compute time since epoch
+pl.col("event_time").dt.epoch(time_unit="s")
+```
+
+### List operations — `.list`
+
+The `.list` accessor works on `List`-typed columns:
+
+```python
+# Length of each list
+pl.col("scores").list.len()
+
+# Element at index 0
+pl.col("scores").list.get(0)
+
+# Sum all elements in each list
+pl.col("scores").list.sum()
+
+# Explode lists to rows
+pl.col("tags").list.explode()
+```
+
+### Struct operations — `.struct`
+
+The `.struct` accessor works on `Struct`-typed columns:
+
+```python
+# Access a named field
+pl.col("person").struct.field("name")
+
+# Rename fields
+pl.col("record").struct.rename_fields(["id", "label"])
+```
+
+### Aggregations
+
+Aggregation methods reduce a column (or group) to a single value:
+
+```python
+pl.col("weight").mean()
+pl.col("height").max()
+pl.col("score").sum()
+pl.col("name").count()
+pl.col("value").std()
+pl.col("price").median()
+pl.col("rank").first()
+pl.col("rank").last()
+```
+
+### Chaining expressions
+
+Because each method returns a new expression, you can chain operations into a single readable pipeline:
+
+```python
+# Compute deviation from the mean, expressed in standard deviations (z-score)
+bmi_expr = pl.col("weight") / (pl.col("height") ** 2)
+z_score = (bmi_expr - bmi_expr.mean()) / bmi_expr.std()
+```
+
+### Naming and aliasing
+
+By default, the output column keeps the name of the root column. Use `.alias()` to rename:
+
+```python
+pl.col("weight").mean().alias("avg_weight")
+
+# Use .name.prefix / .name.suffix for bulk renaming
+pl.col("weight", "height").mean().name.prefix("avg_")
+pl.col(pl.Float64).name.suffix("_scaled")
+```
+
+## Contexts
+
+Expressions need a **context** to be executed. The same expression can produce different results depending on which context it is run in.
+
+### Sample DataFrame
+
+```python
+from datetime import date
+import polars as pl
+
+df = pl.DataFrame(
+    {
+        "name": ["Alice Archer", "Ben Brown", "Chloe Cooper", "Daniel Donovan"],
+        "birthdate": [
+            date(1997, 1, 10),
+            date(1985, 2, 15),
+            date(1983, 3, 22),
+            date(1981, 4, 30),
+        ],
+        "weight": [57.9, 72.5, 53.6, 83.1],  # kg
+        "height": [1.56, 1.77, 1.65, 1.75],  # m
+    }
+)
+```
+
+### `select` — compute new columns
+
+`select` applies expressions over the DataFrame and returns only the columns produced by those expressions. All output series must be the same length or scalar (scalars are broadcast):
+
+```python
+bmi_expr = pl.col("weight") / (pl.col("height") ** 2)
+
+result = df.select(
+    bmi=bmi_expr,
+    avg_bmi=bmi_expr.mean(),
+    ideal_max_bmi=25,
+)
+print(result)
+```
+
+Broadcasting also occurs within expressions. The expression below subtracts the column mean (a scalar) from each value:
+
+```python
+result = df.select(deviation=(bmi_expr - bmi_expr.mean()) / bmi_expr.std())
+print(result)
+```
+
+### `with_columns` — add columns to existing DataFrame
+
+`with_columns` works like `select` but preserves all original columns and appends the new ones. Output expressions must have the same length as the existing DataFrame:
+
+```python
+result = df.with_columns(
+    bmi=bmi_expr,
+    avg_bmi=bmi_expr.mean(),
+    ideal_max_bmi=25,
+)
+print(result)
+```
+
+<Info>
+The key difference: `select` returns **only** the expression results; `with_columns` returns the **original columns plus** the expression results.
+</Info>
+
+### `filter` — subset rows
+
+`filter` keeps rows where the expression evaluates to `True`. Multiple expressions are combined with `AND`:
+
+```python
+result = df.filter(
+    pl.col("birthdate").is_between(date(1982, 12, 31), date(1996, 1, 1)),
+    pl.col("height") > 1.7,
+)
+print(result)
+```
+
+### `group_by` and `agg` — aggregations
+
+`group_by` groups rows by the unique values of one or more grouping expressions, then `agg` applies aggregation expressions to each group:
+
+```python
+# Simple group_by — group by decade of birth
+result = df.group_by(
+    (pl.col("birthdate").dt.year() // 10 * 10).alias("decade"),
+).agg(pl.col("name"))
+print(result)
+```
+
+Multiple grouping keys are supported:
+
+```python
+result = df.group_by(
+    (pl.col("birthdate").dt.year() // 10 * 10).alias("decade"),
+    (pl.col("height") < 1.7).alias("short?"),
+).agg(pl.col("name"))
+print(result)
+```
+
+Multiple aggregations per group:
+
+```python
+result = df.group_by(
+    (pl.col("birthdate").dt.year() // 10 * 10).alias("decade"),
+    (pl.col("height") < 1.7).alias("short?"),
+).agg(
+    pl.len(),
+    pl.col("height").max().alias("tallest"),
+    pl.col("weight", "height").mean().name.prefix("avg_"),
+)
+print(result)
+```
+
+## Expression expansion
+
+Polars supports **expression expansion**: a single expression can expand into multiple independent expressions at runtime.
+
+For example, the expression below selects all `Float64` columns and scales each by `1.1`:
+
+```python
+expr = (pl.col(pl.Float64) * 1.1).name.suffix("*1.1")
+result = df.select(expr)
+print(result)
+```
+
+The same expression applied to a DataFrame with no `Float64` columns expands to zero columns — it is a no-op:
+
+```python
+df2 = pl.DataFrame({"ints": [1, 2, 3, 4], "letters": ["A", "B", "C", "D"]})
+result = df2.select(expr)
+print(result)
+```
+
+The expression `pl.col("weight", "height").mean().name.prefix("avg_")` is equivalent to writing:
+
+```python
+[
+    pl.col("weight").mean().alias("avg_weight"),
+    pl.col("height").mean().alias("avg_height"),
+]
+```
+
+Polars can execute expanded expressions **in parallel**, which is one reason expression-based queries are fast.
+
+## Why expressions are composable
+
+Expressions are first-class values — pure descriptions of transformations. This gives you several advantages:
+
+1. **Reuse** — define an expression once and apply it in multiple contexts or queries.
+2. **Composition** — build complex transformations from simple, readable building blocks.
+3. **Parallelism** — separate expressions within the same context are embarrassingly parallel; Polars exploits this automatically.
+4. **Optimization** — the query engine can simplify and reorder expressions before any data is touched.
+
+For the full catalog of available expressions, see the [Expressions reference](/api/expressions).

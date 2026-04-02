@@ -1,0 +1,335 @@
+---
+title: "LazyFrame"
+description: "Reference for the Polars LazyFrame — lazy query construction, optimization, and execution."
+---
+
+`LazyFrame` represents a deferred computation. Operations like `filter`, `select`, and
+`group_by` build a logical query plan without touching data. The plan is only executed
+when you call `collect()` (or `fetch()`). This enables:
+
+- **Predicate pushdown** — filter rows before reading them from disk.
+- **Projection pushdown** — read only the columns required.
+- **Expression simplification** — fold constant sub-expressions at plan time.
+- **Common sub-plan / sub-expression elimination** — deduplicate repeated work.
+
+<Info>
+The `explain()` method prints the optimized query plan so you can verify that pushdowns
+are being applied correctly.
+</Info>
+
+---
+
+## Creating a LazyFrame
+
+<Tabs>
+  <Tab title="From a DataFrame">
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"]})
+    lf = df.lazy()
+    ```
+  </Tab>
+  <Tab title="From a scan function">
+    Scan functions return a `LazyFrame` directly and never load the full dataset
+    into memory until `collect()` is called.
+
+    ```python
+    lf = pl.scan_parquet("data/*.parquet")
+    lf = pl.scan_csv("events.csv")
+    lf = pl.scan_ndjson("logs.ndjson")
+    lf = pl.scan_ipc("feather_data.ipc")
+    lf = pl.scan_delta("s3://my-bucket/delta-table")
+    ```
+
+    See [Scanning Data](/api/io-scan) for full parameter reference.
+  </Tab>
+</Tabs>
+
+---
+
+## Query methods
+
+These methods return a new `LazyFrame` and are always lazy (no execution).
+
+### `filter`
+
+```python
+def filter(
+    self,
+    *predicates: IntoExprColumn | Iterable[IntoExprColumn] | bool | list[bool],
+    **constraints: Any,
+) -> LazyFrame
+```
+
+```python
+lf.filter(pl.col("age") > 30)
+lf.filter(pl.col("city").is_in(["London", "Tokyo"]))
+lf.filter(active=True)   # keyword: col("active") == True
+```
+
+### `select`
+
+```python
+def select(
+    self,
+    *exprs: IntoExpr | Iterable[IntoExpr],
+    **named_exprs: IntoExpr,
+) -> LazyFrame
+```
+
+```python
+lf.select("name", "age")
+lf.select(pl.col("score").alias("rating"))
+lf.select(pl.all().exclude("internal_id"))
+```
+
+### `with_columns`
+
+```python
+def with_columns(
+    self,
+    *exprs: IntoExpr | Iterable[IntoExpr],
+    **named_exprs: IntoExpr,
+) -> LazyFrame
+```
+
+```python
+lf.with_columns(
+    pl.col("price").mul(1.1).alias("price_with_tax"),
+    month=pl.col("date").dt.month(),
+)
+```
+
+### `group_by`
+
+```python
+def group_by(
+    self,
+    *by: IntoExpr | Iterable[IntoExpr],
+    maintain_order: bool = False,
+    **named_by: IntoExpr,
+) -> LazyGroupBy
+```
+
+Call `.agg(...)` on the returned `LazyGroupBy`:
+
+```python
+(
+    lf
+    .group_by("category")
+    .agg(
+        pl.col("revenue").sum().alias("total_revenue"),
+        pl.col("quantity").mean().alias("avg_qty"),
+    )
+)
+```
+
+### `join`
+
+```python
+def join(
+    self,
+    other: LazyFrame,
+    on: str | Expr | Sequence[str | Expr] | None = None,
+    how: JoinStrategy = "inner",
+    *,
+    left_on: str | Expr | Sequence[str | Expr] | None = None,
+    right_on: str | Expr | Sequence[str | Expr] | None = None,
+    suffix: str = "_right",
+    validate: JoinValidation = "m:m",
+    nulls_equal: bool = False,
+    coalesce: bool | None = None,
+) -> LazyFrame
+```
+
+```python
+orders.join(customers, on="customer_id")
+orders.join(customers, left_on="cid", right_on="id", how="left")
+```
+
+### `sort`
+
+```python
+def sort(
+    self,
+    by: IntoExpr | Iterable[IntoExpr],
+    *more_by: IntoExpr,
+    descending: bool | Sequence[bool] = False,
+    nulls_last: bool | Sequence[bool] = False,
+    maintain_order: bool = False,
+    multithreaded: bool = True,
+) -> LazyFrame
+```
+
+```python
+lf.sort("timestamp")
+lf.sort(["city", "score"], descending=[False, True])
+```
+
+### `limit`
+
+```python
+def limit(self, n: int = 5) -> LazyFrame
+```
+
+Limit the result to the first `n` rows.
+
+```python
+lf.limit(100)
+```
+
+---
+
+## Execution
+
+### `collect`
+
+```python
+def collect(
+    self,
+    *,
+    no_optimization: bool = False,
+    engine: EngineType = "auto",
+    background: bool = False,
+    optimizations: QueryOptFlags = DEFAULT_QUERY_OPT_FLAGS,
+) -> DataFrame | InProcessQuery
+```
+
+Materialize the lazy query into an in-memory `DataFrame`.
+
+```python
+df = lf.collect()
+```
+
+**Streaming execution** processes data in batches, keeping only a fraction of the
+dataset in memory at a time. Enable it via the `engine` parameter:
+
+```python
+df = lf.collect(engine="streaming")
+```
+
+<Warning>
+Streaming does not support all operations. If an unsupported node is encountered Polars
+falls back to in-memory execution automatically.
+</Warning>
+
+### `collect_async`
+
+```python
+def collect_async(
+    self,
+    *,
+    gevent: bool = False,
+    engine: EngineType = "auto",
+    optimizations: QueryOptFlags = DEFAULT_QUERY_OPT_FLAGS,
+) -> Awaitable[DataFrame] | _GeventDataFrameResult[DataFrame]
+```
+
+Schedule collection in a thread pool and return an awaitable. Useful in `asyncio` or
+`gevent` applications.
+
+```python
+import asyncio
+
+async def main():
+    df = await lf.collect_async()
+```
+
+<Warning>
+`collect_async` is considered unstable and may change without notice.
+</Warning>
+
+---
+
+## Query inspection
+
+### `explain`
+
+```python
+def explain(
+    self,
+    *,
+    format: ExplainFormat = "plain",
+    optimized: bool = True,
+    engine: EngineType = "auto",
+    optimizations: QueryOptFlags = DEFAULT_QUERY_OPT_FLAGS,
+) -> str
+```
+
+Return the logical query plan as a string. Pass `optimized=False` to see the
+unoptimized plan.
+
+```python
+print(lf.explain())
+print(lf.explain(optimized=False))
+print(lf.explain(format="tree"))
+```
+
+### `show_graph`
+
+```python
+def show_graph(
+    self,
+    *,
+    optimized: bool = True,
+    show: bool = True,
+    output_path: str | Path | None = None,
+    raw_output: bool = False,
+    figsize: tuple[float, float] = (16.0, 12.0),
+    engine: EngineType = "auto",
+    plan_stage: Literal["ir", "physical"] = "ir",
+    optimizations: QueryOptFlags = DEFAULT_QUERY_OPT_FLAGS,
+) -> str | None
+```
+
+Render the query plan as a graphviz dot diagram and display it (in a Jupyter notebook)
+or save it to a file.
+
+```python
+lf.show_graph()
+lf.show_graph(output_path="plan.svg")
+```
+
+---
+
+## Query optimization behavior
+
+Polars applies several optimizations when `collect()` is called:
+
+| Optimization | Description |
+|-------------|-------------|
+| Predicate pushdown | Moves `filter` operations as close to the scan as possible |
+| Projection pushdown | Reads only columns required by downstream expressions |
+| Expression simplification | Folds constants and simplifies expressions at plan time |
+| Common sub-plan elimination | Avoids re-executing identical sub-plans |
+| Common sub-expression elimination | Caches repeated expressions within a plan node |
+| Slice pushdown | Propagates `limit` / `head` down to the scan level |
+| Join collapse | Merges redundant joins |
+
+You can fine-tune these via the `optimizations` parameter of `collect()` using
+`pl.QueryOptFlags`:
+
+```python
+from polars import QueryOptFlags
+
+flags = QueryOptFlags.default() & ~QueryOptFlags.PREDICATE_PUSHDOWN
+df = lf.collect(optimizations=flags)
+```
+
+---
+
+## Lazy `.lazy()` roundtrip
+
+Calling `.lazy()` on a `LazyFrame` is a no-op — it returns the same frame. This makes
+it safe to write helpers that accept either a `DataFrame` or `LazyFrame`:
+
+```python
+def process(frame: pl.DataFrame | pl.LazyFrame) -> pl.DataFrame:
+    return (
+        frame.lazy()
+        .filter(pl.col("active"))
+        .sort("id")
+        .collect()
+    )
+```

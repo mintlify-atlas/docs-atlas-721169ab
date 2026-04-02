@@ -1,0 +1,131 @@
+---
+title: "API Overview"
+description: "Complete reference for the Polars public Python API, organized by category."
+---
+
+Polars exposes a rich set of top-level symbols under `import polars as pl`. This page
+groups every public export by category and links to the relevant reference pages.
+
+<CardGroup cols={2}>
+  <Card title="Data Structures" icon="table" href="/api/dataframe">
+    The core in-memory and lazy containers.
+
+    | Symbol | Description |
+    |--------|-------------|
+    | `pl.DataFrame` | Two-dimensional eager table |
+    | `pl.Series` | Single-column array |
+    | `pl.LazyFrame` | Lazy query graph |
+    | `pl.Expr` | Expression node |
+    | `pl.Schema` | Column name → dtype mapping |
+  </Card>
+
+  <Card title="Functions" icon="function" href="/api/functions">
+    Top-level helper functions for building expressions and manipulating data.
+
+    | Symbol | Description |
+    |--------|-------------|
+    | `pl.col` | Column expression |
+    | `pl.lit` | Literal expression |
+    | `pl.when` | Conditional (if/then/else) |
+    | `pl.concat` | Concatenate frames/series |
+    | `pl.struct` | Pack columns into a struct |
+    | `pl.fold` / `pl.reduce` | Horizontal accumulation |
+    | `pl.int_range` / `pl.date_range` | Range generation |
+    | `pl.concat_str` / `pl.format` | String utilities |
+    | `pl.sql_expr` | Parse a SQL fragment into an `Expr` |
+    | `pl.set_random_seed` | Set global RNG seed |
+  </Card>
+
+  <Card title="Reading Data" icon="file-import" href="/api/io-read">
+    Eager `pl.read_*` functions — each returns a `DataFrame`.
+
+    | Symbol | Format |
+    |--------|--------|
+    | `pl.read_csv` | CSV / TSV |
+    | `pl.read_parquet` | Apache Parquet |
+    | `pl.read_json` | JSON array |
+    | `pl.read_ndjson` | Newline-delimited JSON |
+    | `pl.read_ipc` | Arrow IPC / Feather v2 |
+    | `pl.read_avro` | Apache Avro |
+    | `pl.read_excel` | Excel workbooks |
+    | `pl.read_database` | Any DB via connection object |
+    | `pl.read_database_uri` | Any DB via URI string |
+    | `pl.read_delta` | Delta Lake table |
+  </Card>
+
+  <Card title="Scanning Data (Lazy)" icon="magnifying-glass" href="/api/io-scan">
+    Lazy `pl.scan_*` functions — each returns a `LazyFrame`.
+
+    | Symbol | Format |
+    |--------|--------|
+    | `pl.scan_csv` | CSV / TSV |
+    | `pl.scan_parquet` | Apache Parquet |
+    | `pl.scan_ndjson` | Newline-delimited JSON |
+    | `pl.scan_ipc` | Arrow IPC / Feather v2 |
+    | `pl.scan_delta` | Delta Lake table |
+    | `pl.scan_iceberg` | Apache Iceberg |
+    | `pl.scan_pyarrow_dataset` | PyArrow `Dataset` |
+  </Card>
+
+  <Card title="Data Types" icon="tag">
+    Polars data types are first-class objects used in schema declarations, `cast()` calls, and `col(dtype)` selectors.
+
+    **Numeric:** `Int8`, `Int16`, `Int32`, `Int64`, `Int128`, `UInt8`, `UInt16`, `UInt32`, `UInt64`, `UInt128`, `Float32`, `Float64`, `Decimal`
+
+    **String & Binary:** `String` (alias `Utf8`), `Binary`
+
+    **Temporal:** `Date`, `Time`, `Datetime`, `Duration`
+
+    **Nested:** `List`, `Array`, `Struct`
+
+    **Other:** `Boolean`, `Categorical`, `Enum`, `Null`, `Object`
+  </Card>
+
+  <Card title="Configuration & SQL" icon="gear">
+    Runtime settings, SQL interface, and string cache control.
+
+    | Symbol | Description |
+    |--------|-------------|
+    | `pl.Config` | Global display/formatting settings |
+    | `pl.SQLContext` | Execute SQL against DataFrames |
+    | `pl.sql` | Run a SQL query, return `LazyFrame` |
+    | `pl.sql_expr` | Parse SQL fragment to `Expr` |
+    | `pl.StringCache` | Shared categorical string cache |
+    | `pl.enable_string_cache` | Enable the string cache |
+    | `pl.disable_string_cache` | Disable the string cache |
+    | `pl.using_string_cache` | Context-manager for the cache |
+    | `pl.GPUEngine` | Configure GPU execution |
+    | `pl.build_info` | Library build metadata |
+    | `pl.show_versions` | Print version info |
+    | `pl.thread_pool_size` | Get/set thread-pool size |
+  </Card>
+</CardGroup>
+
+## Conversion helpers
+
+These top-level functions convert foreign objects to Polars structures without going through a constructor.
+
+| Function | Converts from |
+|----------|--------------|
+| `pl.from_dict(data)` | `dict` of sequences |
+| `pl.from_dicts(data)` | list of `dict` rows |
+| `pl.from_records(data)` | list of tuples/sequences |
+| `pl.from_arrow(data)` | PyArrow `Table` / `Array` / `ChunkedArray` |
+| `pl.from_pandas(data)` | `pandas.DataFrame` or `pandas.Series` |
+| `pl.from_numpy(data)` | NumPy ndarray |
+| `pl.from_torch(data)` | PyTorch `Tensor` |
+| `pl.json_normalize(data)` | Nested JSON / dict |
+
+## Selectors
+
+`polars.selectors` (`cs`) provides type-based and pattern-based column selectors for use
+inside `select`, `with_columns`, and similar context:
+
+```python
+import polars.selectors as cs
+
+df.select(cs.numeric())           # all numeric columns
+df.select(cs.string())            # all string columns
+df.select(cs.starts_with("id_")) # columns whose names start with "id_"
+df.select(cs.temporal())          # date / time columns
+```

@@ -1,0 +1,157 @@
+---
+title: "Streaming Execution"
+description: "Process datasets larger than available RAM by executing Polars queries in batches using the streaming engine."
+---
+
+The lazy API enables Polars to execute queries in a **streaming** manner. Instead of loading all data into memory at once, Polars processes it in batches. This lets you work with datasets that exceed your available RAM without running out of memory.
+
+<CardGroup cols={2}>
+  <Card title="Larger-than-RAM data" icon="database">
+    Process CSV, Parquet, and other files that don't fit in memory by scanning and filtering in chunks.
+  </Card>
+  <Card title="Lazy API required" icon="clock">
+    Streaming only works with the lazy API. You must use `scan_*` functions and call `.collect(engine="streaming")`.
+  </Card>
+</CardGroup>
+
+## Enabling streaming
+
+To execute a query in streaming mode, pass `engine="streaming"` to `.collect()`:
+
+```python
+import polars as pl
+
+q = (
+    pl.scan_csv("large_file.csv")
+    .filter(pl.col("sepal_length") > 5)
+    .group_by("species")
+    .agg(pl.col("sepal_width").mean())
+)
+
+df = q.collect(engine="streaming")
+```
+
+The query is otherwise identical to a standard lazy query — only the `.collect()` call changes.
+
+<Note>
+  You must start with a `scan_*` function (such as `scan_csv`, `scan_parquet`, or `scan_ndjson`) rather than `read_*`. The `read_*` functions load the entire file eagerly and defeat the purpose of streaming.
+</Note>
+
+## Streaming vs. in-memory execution
+
+| | In-memory | Streaming |
+|---|---|---|
+| **Data size** | Must fit in RAM | Can exceed RAM |
+| **Enable with** | `.collect()` | `.collect(engine="streaming")` |
+| **Operation coverage** | Full | Most — some fall back to in-memory |
+| **Performance** | Fast for data that fits | Efficient under memory pressure |
+
+With the default `.collect()`, Polars processes all data as one batch. Peak memory usage occurs at the most memory-intensive step in the query. Streaming avoids this by processing data incrementally.
+
+<Warning>
+  Not all operations are implemented in the streaming engine. When an operation is unsupported, Polars automatically falls back to the in-memory engine for that step. The result is still correct, but that portion of the query will not benefit from reduced memory usage.
+</Warning>
+
+## Inspecting a streaming query plan
+
+To understand which parts of a query run in the streaming engine and which fall back to in-memory, you can inspect the physical plan. Use `show_graph` with `plan_stage="physical"` and `engine="streaming"`:
+
+```python
+import polars as pl
+
+q = (
+    pl.scan_csv("docs/assets/data/iris.csv")
+    .filter(pl.col("sepal_length") > 5)
+    .group_by("species")
+    .agg(
+        mean_width=pl.col("sepal_width").mean(),
+        mean_width2=pl.col("sepal_width").sum() / pl.col("sepal_length").count(),
+    )
+)
+
+q.show_graph(plan_stage="physical", engine="streaming")
+```
+
+The plan visualization is read bottom-to-top. The legend in the graph indicates how memory-intensive each operation is. Nodes that fall back to in-memory processing are marked distinctly from those that run in the streaming engine.
+
+## Supported operations
+
+Most scan, filter, projection, and aggregation operations work in streaming mode. Operations that are inherently order-dependent or require full dataset visibility — such as certain window functions — may fall back to in-memory execution.
+
+<AccordionGroup>
+  <Accordion title="Commonly streaming-compatible operations">
+    - `scan_csv`, `scan_parquet`, `scan_ndjson`, `scan_ipc`
+    - `filter` (predicate pushdown applies)
+    - `select` and `with_columns` (projection pushdown applies)
+    - `group_by` with standard aggregations (`sum`, `mean`, `min`, `max`, `count`)
+    - `join` (for supported join types)
+    - `sort` (with some limitations)
+  </Accordion>
+  <Accordion title="Operations that may fall back to in-memory">
+    - Complex window functions
+    - Some cross-join patterns
+    - User-defined functions (Python UDFs)
+    - Certain expressions with no streaming implementation yet
+  </Accordion>
+</AccordionGroup>
+
+## Processing a partial dataset
+
+While developing or debugging a query against a large file, you can limit the rows processed to speed up iteration:
+
+```python
+q = (
+    pl.scan_csv("large_file.csv")
+    .head(10)
+    .with_columns(pl.col("name").str.to_uppercase())
+    .filter(pl.col("comment_karma") > 0)
+    .collect()
+)
+```
+
+<Warning>
+  Results from a partial scan may not be representative of the full dataset, particularly for aggregations and filters. Use `.head()` for development only.
+</Warning>
+
+## Diverging queries
+
+When a single lazy frame feeds multiple downstream queries, use `collect_all` to avoid recomputing the shared source:
+
+```python
+import polars as pl
+
+# Some expensive LazyFrame
+lf: pl.LazyFrame
+
+lf_1 = lf.select(pl.all().sum())
+lf_2 = lf.group_by("category").agg(pl.col("value").mean())
+
+# Executes lf only once, collecting both results
+pl.collect_all([lf_1, lf_2])
+```
+
+## GPU engine alternative
+
+For GPU-accelerated execution on NVIDIA hardware, Polars provides a separate engine backed by RAPIDS cuDF. It is invoked similarly:
+
+```python
+result = q.collect(engine="gpu")
+```
+
+<Note>
+  The GPU engine (`engine="gpu"`) and the streaming engine (`engine="streaming"`) are separate execution paths. The GPU engine runs the full query in GPU memory and does **not** support larger-than-RAM datasets — it is suited for compute-heavy workloads on data that fits in GPU RAM. For datasets exceeding system RAM, use `engine="streaming"`. See [GPU support](/guides/performance#gpu-acceleration) for details.
+</Note>
+
+## When to use streaming
+
+Use streaming when:
+
+- Your dataset does not fit in available RAM
+- You are scanning large files from disk (CSV, Parquet, ndjson)
+- Memory efficiency matters more than absolute throughput
+
+Use in-memory execution when:
+
+- Your data fits comfortably in RAM
+- You need operations not yet supported in the streaming engine
+- You require the GPU engine for compute-intensive workloads

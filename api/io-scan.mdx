@@ -1,0 +1,405 @@
+---
+title: "Scanning Data (Lazy)"
+description: "Reference for all pl.scan_* functions — CSV, Parquet, NDJSON, IPC, Delta Lake, Iceberg, and PyArrow datasets."
+---
+
+`pl.scan_*` functions return a **`LazyFrame`** — they do not read any data until you
+call `.collect()`. Because the query optimizer sees the full plan before execution, it
+can push filter predicates and column projections down to the scan level, dramatically
+reducing I/O and memory usage.
+
+<Tip>
+When working with large files, always prefer `scan_*` over `read_*`. Use `read_*` only
+when you need an in-memory `DataFrame` immediately and the dataset is known to be small.
+</Tip>
+
+Key benefits of scan functions:
+
+- **Predicate pushdown** — Only rows matching your `filter()` are read from disk.
+- **Projection pushdown** — Only columns referenced downstream are decoded.
+- **Streaming execution** — Pass `engine="streaming"` to `collect()` to process data
+  in batches that fit in memory.
+- **Cloud-native** — File paths can be S3, GCS, or Azure URIs.
+
+---
+
+## `pl.scan_csv`
+
+```python
+def scan_csv(
+    source: str | Path | IO[str] | IO[bytes] | bytes
+            | list[str] | list[Path] | list[IO[str]] | list[IO[bytes]] | list[bytes],
+    *,
+    has_header: bool = True,
+    separator: str = ",",
+    comment_prefix: str | None = None,
+    quote_char: str | None = '"',
+    skip_rows: int = 0,
+    skip_lines: int = 0,
+    schema: SchemaDict | None = None,
+    schema_overrides: SchemaDict | Sequence[PolarsDataType] | None = None,
+    null_values: str | Sequence[str] | dict[str, str] | None = None,
+    missing_utf8_is_empty_string: bool = False,
+    ignore_errors: bool = False,
+    infer_schema: bool = True,
+    infer_schema_length: int | None = 100,
+    n_rows: int | None = None,
+    encoding: CsvEncoding = "utf8",
+    low_memory: bool = False,
+    rechunk: bool = False,
+    skip_rows_after_header: int = 0,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    try_parse_dates: bool = False,
+    eol_char: str = "\n",
+    new_columns: Sequence[str] | None = None,
+    raise_if_empty: bool = True,
+    truncate_ragged_lines: bool = False,
+    decimal_comma: bool = False,
+    glob: bool = True,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    retries: int | None = None,
+    file_cache_ttl: int | None = None,
+    include_file_paths: str | None = None,
+    missing_columns: Literal["insert", "raise"] | None = None,
+) -> LazyFrame
+```
+
+<AccordionGroup>
+  <Accordion title="Key parameters">
+    | Parameter | Type | Default | Description |
+    |-----------|------|---------|-------------|
+    | `source` | str \| Path \| IO \| list | — | Path(s), URL(s), or file-like objects |
+    | `has_header` | bool | `True` | First row is a header |
+    | `separator` | str | `","` | Field delimiter |
+    | `schema_overrides` | dict | `None` | Override dtypes for specific columns |
+    | `null_values` | str \| list \| dict | `None` | Values to treat as null |
+    | `n_rows` | int \| None | `None` | Limit to first `n` rows |
+    | `try_parse_dates` | bool | `False` | Auto-parse date/datetime columns |
+    | `glob` | bool | `True` | Expand glob patterns |
+    | `storage_options` | dict \| None | `None` | Cloud credentials |
+    | `row_index_name` | str \| None | `None` | Add a row index column |
+    | `infer_schema_length` | int \| None | `100` | Rows scanned for inference |
+  </Accordion>
+</AccordionGroup>
+
+```python
+import polars as pl
+
+lf = pl.scan_csv("events.csv")
+
+# Filter and select before collecting — optimizer pushes both down to the scan
+df = (
+    pl.scan_csv("events.csv")
+    .filter(pl.col("ts") >= "2024-01-01")
+    .select("user_id", "event_type", "ts")
+    .collect()
+)
+
+# Multiple files via glob
+lf = pl.scan_csv("data/year=2024/*.csv")
+
+# Streaming: process in batches
+df = pl.scan_csv("huge.csv").filter(pl.col("amount") > 1000).collect(engine="streaming")
+
+# S3
+lf = pl.scan_csv(
+    "s3://my-bucket/logs/*.csv",
+    storage_options={"aws_region": "us-east-1"},
+)
+```
+
+---
+
+## `pl.scan_parquet`
+
+```python
+def scan_parquet(
+    source: str | Path | IO[bytes] | bytes | list[...],
+    *,
+    n_rows: int | None = None,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    parallel: ParallelStrategy = "auto",
+    use_statistics: bool = True,
+    hive_partitioning: bool | None = None,
+    glob: bool = True,
+    schema: SchemaDict | None = None,
+    hive_schema: SchemaDict | None = None,
+    try_parse_hive_dates: bool = True,
+    rechunk: bool = False,
+    low_memory: bool = False,
+    cache: bool = True,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    retries: int | None = None,
+    include_file_paths: str | None = None,
+    missing_columns: Literal["insert", "raise"] = "raise",
+    cast_options: ScanCastOptions | None = None,
+) -> LazyFrame
+```
+
+<AccordionGroup>
+  <Accordion title="Key parameters">
+    | Parameter | Type | Default | Description |
+    |-----------|------|---------|-------------|
+    | `source` | str \| Path \| list | — | File path(s), URL(s) |
+    | `n_rows` | int \| None | `None` | Limit rows scanned |
+    | `parallel` | `'auto'` \| `'columns'` \| `'row_groups'` \| `'prefiltered'` \| `'none'` | `'auto'` | Parallelism strategy |
+    | `use_statistics` | bool | `True` | Skip row groups using min/max statistics |
+    | `hive_partitioning` | bool \| None | `None` | Read Hive-style partitioned directories |
+    | `glob` | bool | `True` | Expand glob patterns |
+    | `cache` | bool | `True` | Cache the scan result |
+    | `storage_options` | dict \| None | `None` | Cloud credentials |
+  </Accordion>
+</AccordionGroup>
+
+```python
+lf = pl.scan_parquet("data.parquet")
+lf = pl.scan_parquet("s3://my-bucket/data/*.parquet")
+
+# Hive-partitioned dataset (partitioned by year/month)
+lf = pl.scan_parquet("s3://my-bucket/partitioned/")
+
+# Only read matching partitions + matching rows
+df = (
+    pl.scan_parquet("s3://bucket/events/")
+    .filter(pl.col("year") == 2024, pl.col("country") == "US")
+    .select("user_id", "event", "ts")
+    .collect()
+)
+```
+
+---
+
+## `pl.scan_ndjson`
+
+```python
+def scan_ndjson(
+    source: str | Path | IO[str] | IO[bytes] | bytes | list[...],
+    *,
+    schema: SchemaDefinition | None = None,
+    schema_overrides: SchemaDefinition | None = None,
+    infer_schema_length: int | None = 100,
+    batch_size: int | None = 1024,
+    n_rows: int | None = None,
+    low_memory: bool = False,
+    rechunk: bool = False,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    ignore_errors: bool = False,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    retries: int | None = None,
+    file_cache_ttl: int | None = None,
+    include_file_paths: str | None = None,
+) -> LazyFrame
+```
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| Path \| IO \| list | — | Path(s) to NDJSON files |
+| `schema` | SchemaDefinition | `None` | Full schema |
+| `schema_overrides` | SchemaDefinition | `None` | Override specific column dtypes |
+| `n_rows` | int \| None | `None` | Limit rows |
+| `ignore_errors` | bool | `False` | Return `null` on schema mismatch |
+| `batch_size` | int | `1024` | Rows per batch |
+
+```python
+lf = pl.scan_ndjson("logs.ndjson")
+df = pl.scan_ndjson("logs.ndjson").filter(pl.col("level") == "ERROR").collect()
+```
+
+---
+
+## `pl.scan_ipc`
+
+```python
+def scan_ipc(
+    source: str | Path | IO[bytes] | bytes | list[str] | list[Path] | list[IO[bytes]] | list[bytes],
+    *,
+    n_rows: int | None = None,
+    cache: bool = True,
+    rechunk: bool = False,
+    row_index_name: str | None = None,
+    row_index_offset: int = 0,
+    glob: bool = True,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    memory_map: bool = True,
+    retries: int | None = None,
+    file_cache_ttl: int | None = None,
+    hive_partitioning: bool | None = None,
+    hive_schema: SchemaDict | None = None,
+    try_parse_hive_dates: bool = True,
+    include_file_paths: str | None = None,
+) -> LazyFrame
+```
+
+Lazily read Arrow IPC (Feather v2) files.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| Path \| list | — | File path(s) |
+| `n_rows` | int \| None | `None` | Limit rows |
+| `cache` | bool | `True` | Cache the scan result |
+| `memory_map` | bool | `True` | Memory-map local files |
+| `glob` | bool | `True` | Expand glob patterns |
+| `storage_options` | dict \| None | `None` | Cloud credentials |
+
+```python
+lf = pl.scan_ipc("data.feather")
+lf = pl.scan_ipc("data/*.arrow")
+```
+
+---
+
+## `pl.scan_delta`
+
+```python
+def scan_delta(
+    source: str | Path | DeltaTable,
+    *,
+    version: int | str | datetime | None = None,
+    storage_options: StorageOptionsDict | None = None,
+    credential_provider: CredentialProviderFunction | Literal["auto"] | None = "auto",
+    delta_table_options: dict[str, Any] | None = None,
+    use_pyarrow: bool = False,
+    pyarrow_options: dict[str, Any] | None = None,
+    rechunk: bool | None = None,
+) -> LazyFrame
+```
+
+Lazily scan a Delta Lake table. Requires the `deltalake` package.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| Path \| DeltaTable | — | Table URI or `DeltaTable` object |
+| `version` | int \| str \| datetime \| None | `None` | Time-travel to a specific version or timestamp |
+| `storage_options` | dict \| None | `None` | Cloud storage credentials |
+| `delta_table_options` | dict \| None | `None` | Extra options passed to `DeltaTable` |
+
+```python
+from datetime import datetime, timezone
+
+# Latest version
+lf = pl.scan_delta("/path/to/delta-table")
+
+# Specific version
+lf = pl.scan_delta("/path/to/delta-table", version=5)
+
+# Time travel
+lf = pl.scan_delta(
+    "s3://my-bucket/delta-table",
+    version=datetime(2024, 6, 1, tzinfo=timezone.utc),
+    storage_options={"aws_region": "us-east-1"},
+)
+
+df = (
+    pl.scan_delta("s3://bucket/table")
+    .filter(pl.col("status") == "active")
+    .select("id", "name", "created_at")
+    .collect()
+)
+```
+
+---
+
+## `pl.scan_iceberg`
+
+```python
+def scan_iceberg(
+    source: str | pyiceberg.table.Table,
+    *,
+    snapshot_id: int | None = None,
+    storage_options: StorageOptionsDict | None = None,
+    catalog: pyiceberg.catalog.Catalog | IcebergCatalogConfig | None = None,
+    reader_override: Literal["native", "pyiceberg"] | None = None,
+    use_metadata_statistics: bool = True,
+    fast_deletion_count: bool | None = None,
+    use_pyiceberg_filter: bool = True,
+) -> LazyFrame
+```
+
+Lazily scan an Apache Iceberg table. Requires the `pyiceberg` package.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | str \| pyiceberg.table.Table | — | Table identifier string or `pyiceberg.table.Table` object |
+| `snapshot_id` | int \| None | `None` | Snapshot to scan (default: latest) |
+| `storage_options` | dict \| None | `None` | Storage credentials |
+| `catalog` | Catalog \| IcebergCatalogConfig \| None | `None` | Catalog to resolve table name from |
+| `use_metadata_statistics` | bool | `True` | Use Iceberg metadata statistics for pruning |
+
+```python
+import pyiceberg.catalog
+
+catalog = pyiceberg.catalog.load_catalog("default", **catalog_config)
+table = catalog.load_table("mydb.events")
+
+lf = pl.scan_iceberg(table)
+df = lf.filter(pl.col("event_date") >= "2024-01-01").collect()
+
+# Or use a metadata URI directly
+lf = pl.scan_iceberg("s3://warehouse/mydb/events/metadata/v1.metadata.json")
+```
+
+---
+
+## `pl.scan_pyarrow_dataset`
+
+```python
+def scan_pyarrow_dataset(
+    source: pyarrow.dataset.Dataset,
+    *,
+    allow_pyarrow_filter: bool = True,
+    batch_size: int | None = None,
+) -> LazyFrame
+```
+
+Scan any PyArrow `Dataset`, including partitioned cloud datasets.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `source` | `pyarrow.dataset.Dataset` | — | A pre-constructed PyArrow dataset |
+| `allow_pyarrow_filter` | bool | `True` | Push filter predicates to PyArrow |
+| `batch_size` | int \| None | `None` | Max row count per scanned record batch |
+
+<Warning>
+`scan_pyarrow_dataset` is considered **unstable**. Prefer `scan_parquet` when your source
+is a Parquet dataset, as it offers more optimizations.
+</Warning>
+
+```python
+import pyarrow.dataset as ds
+
+dataset = ds.dataset("s3://my-partitioned-folder/", format="ipc")
+
+df = (
+    pl.scan_pyarrow_dataset(dataset)
+    .filter(pl.col("bools"))
+    .select("bools", "floats", "date")
+    .collect()
+)
+```
+
+---
+
+## Streaming execution
+
+Any `LazyFrame` obtained from a scan function can be collected in streaming mode to
+process data in batches that fit in a configurable memory budget:
+
+```python
+df = (
+    pl.scan_parquet("s3://bucket/huge_dataset/*.parquet")
+    .filter(pl.col("region") == "EMEA")
+    .group_by("product_id")
+    .agg(pl.col("revenue").sum())
+    .collect(engine="streaming")
+)
+```
+
+Not all operations are supported in streaming mode. Polars will fall back to in-memory
+execution for unsupported nodes and emit a warning.

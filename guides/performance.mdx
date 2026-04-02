@@ -1,0 +1,330 @@
+---
+title: "Performance & Optimization"
+description: "Use the lazy API, query optimizer, streaming engine, and GPU acceleration to get the most out of Polars on large datasets."
+---
+
+Polars is designed for high performance by default, but understanding how it executes queries lets you write code that is both faster and more memory-efficient. This page covers the key optimization mechanisms, how to inspect query plans, and practical patterns for working with large data.
+
+## The lazy API
+
+The single biggest performance lever in Polars is using the **lazy API**. When you build a query with `scan_*` functions and chain operations on a `LazyFrame`, Polars does not execute anything immediately. Instead, it builds an internal query graph and applies a set of optimizations before executing.
+
+<Tabs>
+  <Tab title="Eager (avoid for large data)">
+    ```python
+    import polars as pl
+
+    # Reads the entire file immediately
+    df = pl.read_csv("large_file.csv")
+    # Loads all columns, all rows, then filters
+    result = df.filter(pl.col("comment_karma") > 0)
+    ```
+  </Tab>
+  <Tab title="Lazy (preferred)">
+    ```python
+    import polars as pl
+
+    # No data is read yet
+    q = (
+        pl.scan_csv("large_file.csv")
+        .filter(pl.col("comment_karma") > 0)
+    )
+    # Optimized query executes only now
+    result = q.collect()
+    ```
+  </Tab>
+</Tabs>
+
+With the lazy API, Polars can push the filter down to the file scan level, reading only matching rows from disk rather than loading the entire file.
+
+## Automatic query optimizations
+
+When you call `.collect()` on a `LazyFrame`, Polars runs several optimization passes on the query graph before execution. These run automatically — you don't need to opt in.
+
+| Optimization | What it does | When it runs |
+|---|---|---|
+| **Predicate pushdown** | Applies `filter` conditions as early as possible, at scan level | Once |
+| **Projection pushdown** | Reads only the columns actually needed from the source | Once |
+| **Slice pushdown** | Pushes `.head(n)` / `.tail(n)` down to avoid materializing full outputs | Once |
+| **Common subplan elimination** | Caches subtrees used by multiple branches of the query | Once |
+| **Simplify expressions** | Constant folding, replacing slow expressions with faster equivalents | Until fixed point |
+| **Join ordering** | Reorders join branches to minimize memory pressure | Once |
+| **Type coercion** | Coerces types to the minimum required precision | Until fixed point |
+| **Cardinality estimation** | Estimates cardinality to choose the best `group_by` strategy | Depends on query |
+
+### Predicate pushdown example
+
+Without the lazy API, a filter is applied after reading the entire file. With it, Polars pushes the filter to the scan:
+
+```python
+import polars as pl
+
+q = (
+    pl.scan_csv("data/reddit.csv")
+    .with_columns(pl.col("name").str.to_uppercase())
+    .filter(pl.col("comment_karma") > 0)
+)
+```
+
+Non-optimized plan (read bottom-to-top):
+
+```text
+FILTER [(col("comment_karma")) > (0)] FROM WITH_COLUMNS:
+ [col("name").str.uppercase()]
+
+    CSV SCAN data/reddit.csv
+    PROJECT */6 COLUMNS
+```
+
+Optimized plan after predicate pushdown:
+
+```text
+WITH_COLUMNS:
+ [col("name").str.uppercase()]
+
+    CSV SCAN data/reddit.csv
+    PROJECT */6 COLUMNS
+    SELECTION: [(col("comment_karma")) > (0)]
+```
+
+The filter moves inside the CSV scan. Polars applies it row-by-row as the file is read, so only matching rows are loaded into memory.
+
+## Inspecting query plans with explain()
+
+Use `.explain()` to print the optimized or non-optimized logical plan as text, without executing the query:
+
+<CodeGroup>
+
+```python non-optimized plan
+import polars as pl
+
+q = (
+    pl.scan_csv("data/reddit.csv")
+    .with_columns(pl.col("name").str.to_uppercase())
+    .filter(pl.col("comment_karma") > 0)
+)
+
+# Print the plan as Polars wrote it (before optimization)
+print(q.explain(optimized=False))
+```
+
+```python optimized plan
+import polars as pl
+
+q = (
+    pl.scan_csv("data/reddit.csv")
+    .with_columns(pl.col("name").str.to_uppercase())
+    .filter(pl.col("comment_karma") > 0)
+)
+
+# Print the plan after the optimizer has run
+print(q.explain())
+```
+
+</CodeGroup>
+
+Plans are read **bottom-to-top**. Key symbols:
+
+- `sigma` (`σ`) — SELECTION, i.e. a filter condition
+- `pi` (`π`) — PROJECTION, i.e. a column subset
+
+To visualize the plan as a graph (requires [Graphviz](https://graphviz.org/download/)):
+
+```python
+# Non-optimized visual plan
+q.show_graph(optimized=False)
+
+# Optimized visual plan
+q.show_graph()
+```
+
+## Avoiding eager bottlenecks
+
+Common patterns that force early materialization and should be avoided in performance-critical paths:
+
+<AccordionGroup>
+  <Accordion title="Using read_* instead of scan_*">
+    `pl.read_csv()` loads the entire file into memory before any filtering or projection. Use `pl.scan_csv()` and let the optimizer push predicates and projections to the scan level.
+
+    ```python
+    # Avoid: loads all rows and columns
+    df = pl.read_csv("large.csv").filter(pl.col("x") > 0).select(["x", "y"])
+
+    # Prefer: optimizer reads only needed rows and columns
+    df = pl.scan_csv("large.csv").filter(pl.col("x") > 0).select(["x", "y"]).collect()
+    ```
+  </Accordion>
+  <Accordion title="Reusing LazyFrames without collect_all">
+    `LazyFrame` objects represent query plans, not cached data. Reusing one in two separate downstream queries computes it twice. Use `collect_all` when forking a single plan:
+
+    ```python
+    import polars as pl
+
+    lf = pl.scan_csv("large.csv").filter(pl.col("value") > 100)
+
+    lf_sum  = lf.select(pl.all().sum())
+    lf_mean = lf.select(pl.all().mean())
+
+    # Executes the source scan only once
+    sum_df, mean_df = pl.collect_all([lf_sum, lf_mean])
+    ```
+  </Accordion>
+  <Accordion title="Collecting early, then chaining more operations">
+    Calling `.collect()` mid-chain materializes a `DataFrame` and breaks out of the lazy optimizer. Chain all operations before the final `.collect()`.
+
+    ```python
+    # Avoid: optimizer cannot push predicates across the collect() boundary
+    df = pl.scan_csv("large.csv").collect()
+    result = df.filter(pl.col("x") > 0)
+
+    # Prefer: one optimized query
+    result = pl.scan_csv("large.csv").filter(pl.col("x") > 0).collect()
+    ```
+  </Accordion>
+</AccordionGroup>
+
+## Scanning vs. reading for large files
+
+For files that may not fit in memory — or even for large files that do — always prefer `scan_*` over `read_*`:
+
+| Function | Behavior |
+|---|---|
+| `pl.read_csv()` | Reads the entire file eagerly |
+| `pl.scan_csv()` | Returns a `LazyFrame`; optimizer controls what is read |
+| `pl.read_parquet()` | Reads the entire file eagerly |
+| `pl.scan_parquet()` | Uses Parquet row-group and column-chunk pruning |
+| `pl.scan_parquet("dir/*.parquet")` | Scans a directory of Parquet files; partition pruning applies |
+
+Parquet is the most optimizer-friendly format: column statistics allow predicate pushdown to skip row groups entirely without reading them.
+
+## Streaming for memory efficiency
+
+When a dataset genuinely exceeds available RAM, enable the streaming engine:
+
+```python
+import polars as pl
+
+result = (
+    pl.scan_csv("very_large_file.csv")
+    .filter(pl.col("sepal_length") > 5)
+    .group_by("species")
+    .agg(pl.col("sepal_width").mean())
+    .collect(engine="streaming")
+)
+```
+
+The streaming engine processes data in batches rather than loading it all at once. Most scan, filter, projection, and aggregation operations are streaming-compatible. Unsupported operations fall back to in-memory execution automatically.
+
+<Tip>
+  See [Streaming Execution](/guides/streaming) for a full breakdown of supported operations, plan inspection, and when to prefer streaming over in-memory execution.
+</Tip>
+
+## GPU acceleration
+
+For compute-heavy workloads on NVIDIA GPUs, Polars provides a GPU execution engine backed by [RAPIDS cuDF](https://docs.rapids.ai/api/cudf/stable/). It is in Open Beta.
+
+### Installation
+
+```bash
+pip install polars[gpu]
+```
+
+### Usage
+
+Replace `.collect()` with `.collect(engine="gpu")`:
+
+```python
+import polars as pl
+
+q = (
+    pl.scan_parquet("data/*.parquet")
+    .filter(pl.col("amount") > 1000)
+    .group_by("category")
+    .agg(pl.col("amount").sum())
+)
+
+result = q.collect(engine="gpu")
+```
+
+For multi-GPU nodes or to disable CPU fallback:
+
+```python
+# Target a specific GPU device
+result = q.collect(engine=pl.GPUEngine(device=1))
+
+# Raise an error instead of falling back to CPU
+result = q.collect(engine=pl.GPUEngine(raise_on_fail=True))
+```
+
+### What runs on the GPU
+
+The GPU engine supports the `LazyFrame` and SQL APIs, CSV/Parquet/ndjson I/O, and operations on numeric, string, and datetime types including grouped aggregations and joins. It does not support the eager `DataFrame` API, streaming, UDFs, or some data types (Categorical, Enum, Array, Binary, Object).
+
+If an operation is unsupported, the engine falls back to the CPU transparently. To see which operations fell back, enable verbose mode:
+
+```python
+import polars as pl
+
+with pl.Config() as cfg:
+    cfg.set_verbose(True)
+    result = q.collect(engine="gpu")
+```
+
+### System requirements
+
+- NVIDIA Volta™ or higher GPU (compute capability 7.0+)
+- CUDA 12
+- Linux or WSL2
+
+<Warning>
+  GPUs typically have less RAM than CPU systems. For very large datasets, the GPU engine may fail with an out-of-memory error. Based on testing, raw datasets of 50–100 GiB fit well on an 80 GiB GPU. For larger datasets, use the streaming engine instead.
+</Warning>
+
+## Configuration with pl.Config
+
+`pl.Config` exposes runtime configuration options that affect display and diagnostic behavior:
+
+```python
+import polars as pl
+
+# Print more rows and columns in DataFrame repr
+with pl.Config(tbl_rows=50, tbl_cols=20):
+    print(df)
+
+# Enable verbose output (shows optimizer decisions and GPU fallbacks)
+with pl.Config() as cfg:
+    cfg.set_verbose(True)
+    result = q.collect()
+
+# Change the streaming chunk size (default is determined automatically)
+with pl.Config() as cfg:
+    cfg.set_streaming_chunk_size(50_000)
+    result = q.collect(engine="streaming")
+```
+
+<Note>
+  `pl.Config` settings are scoped to the `with` block when used as a context manager. Outside a `with` block, settings persist for the session.
+</Note>
+
+## Performance tips summary
+
+<CardGroup cols={2}>
+  <Card title="Use scan_* not read_*" icon="magnifying-glass">
+    Let the optimizer push filters and projections to the source. Only call `.collect()` once at the end.
+  </Card>
+  <Card title="Inspect plans with explain()" icon="list">
+    Verify that predicates and projections are pushed down before running expensive queries on large data.
+  </Card>
+  <Card title="Use collect_all for forked queries" icon="code-branch">
+    When the same source feeds multiple downstream queries, `pl.collect_all([lf1, lf2])` computes the source once.
+  </Card>
+  <Card title="Prefer Parquet for large files" icon="file">
+    Parquet's row-group statistics enable predicate pushdown at the storage level, skipping unneeded data entirely.
+  </Card>
+  <Card title="Stream larger-than-RAM data" icon="droplet">
+    Add `engine="streaming"` to `.collect()` when data exceeds available RAM. No other code change needed.
+  </Card>
+  <Card title="Use GPU for aggregation-heavy workloads" icon="microchip">
+    The GPU engine gives the largest speedups on grouped aggregations and joins on datasets that fit in GPU RAM.
+  </Card>
+</CardGroup>

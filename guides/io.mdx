@@ -1,0 +1,519 @@
+---
+title: "Reading & Writing Data"
+description: "Read and write CSV, Parquet, JSON, Excel, databases, and cloud storage with Polars."
+---
+
+Polars provides dedicated read/write functions for every major data format. Most formats offer both an **eager** variant (`read_*`) that returns a `DataFrame` immediately, and a **lazy** variant (`scan_*`) that returns a `LazyFrame` whose execution is deferred until `.collect()` is called.
+
+<Tip>
+  Prefer `scan_*` functions for large files. The query optimizer can push down filters and column selections before any data is read from disk or over the network, drastically reducing memory usage and I/O.
+</Tip>
+
+---
+
+## CSV
+
+<Tabs>
+  <Tab title="Read">
+    ```python
+    import polars as pl
+
+    df = pl.read_csv("path/to/file.csv")
+    ```
+
+    Key parameters for `read_csv`:
+
+    | Parameter | Description |
+    |---|---|
+    | `separator` | Field delimiter (default `","`) |
+    | `has_header` | Whether the first row is a header (default `True`) |
+    | `columns` | List of column names or indices to select |
+    | `n_rows` | Maximum number of rows to read |
+    | `null_values` | String(s) to interpret as `null` |
+    | `infer_schema_length` | Number of rows used to infer dtypes (default `100`) |
+    | `dtypes` | Dict mapping column names to explicit dtypes |
+    | `encoding` | File encoding (default `"utf8"`) |
+  </Tab>
+  <Tab title="Write">
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame({"foo": [1, 2, 3], "bar": [None, "bak", "baz"]})
+    df.write_csv("path/to/file.csv")
+    ```
+
+    Key parameters for `write_csv`:
+
+    | Parameter | Description |
+    |---|---|
+    | `separator` | Field delimiter (default `","`) |
+    | `has_header` | Write the header row (default `True`) |
+    | `null_value` | String to use for `null` values (default `""`) |
+    | `date_format` | Format string for `Date` columns |
+    | `datetime_format` | Format string for `Datetime` columns |
+    | `float_precision` | Number of decimal places for floats |
+  </Tab>
+  <Tab title="Scan (lazy)">
+    `scan_csv` delays parsing and returns a `LazyFrame`. The query optimizer will apply predicate and projection pushdowns before any rows are read.
+
+    ```python
+    import polars as pl
+
+    lf = pl.scan_csv("path/to/file.csv")
+
+    # Only reads the columns and rows that are needed
+    result = (
+        lf.filter(pl.col("price") > 100)
+        .select(["name", "price"])
+        .collect()
+    )
+    ```
+
+    `scan_csv` accepts the same schema and parsing parameters as `read_csv`.
+  </Tab>
+</Tabs>
+
+---
+
+## Parquet
+
+Parquet is a columnar binary format. Its on-disk layout closely mirrors how Polars stores data in memory, making reads and writes significantly faster than CSV for most workloads.
+
+<Tabs>
+  <Tab title="Read">
+    ```python
+    import polars as pl
+
+    df = pl.read_parquet("path/to/file.parquet")
+    ```
+
+    Key parameters for `read_parquet`:
+
+    | Parameter | Description |
+    |---|---|
+    | `columns` | List of column names to select |
+    | `n_rows` | Maximum number of rows to read |
+    | `row_index_name` | Add a row index column with this name |
+    | `use_statistics` | Use Parquet statistics to skip row groups (default `True`) |
+    | `hive_partitioning` | Parse Hive-style partition columns from the path |
+  </Tab>
+  <Tab title="Write">
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame({"foo": [1, 2, 3], "bar": [None, "bak", "baz"]})
+    df.write_parquet("path/to/file.parquet")
+    ```
+
+    Key parameters for `write_parquet`:
+
+    | Parameter | Description |
+    |---|---|
+    | `compression` | Codec: `"snappy"` (default), `"gzip"`, `"lz4"`, `"zstd"`, `"uncompressed"` |
+    | `compression_level` | Compression aggressiveness (codec-dependent) |
+    | `statistics` | Write column statistics into the file (default `True`) |
+    | `row_group_size` | Number of rows per row group |
+  </Tab>
+  <Tab title="Scan (lazy)">
+    ```python
+    import polars as pl
+
+    lf = pl.scan_parquet("path/to/file.parquet")
+
+    result = (
+        lf.filter(pl.col("year") == 2024)
+        .select(["id", "value", "year"])
+        .collect()
+    )
+    ```
+
+    When scanning a Parquet file, Polars uses the file's embedded statistics to skip row groups that cannot match the filter, making predicate pushdown especially effective.
+
+    See [Cloud storage](#cloud-storage) for scanning Parquet files stored on S3, GCS, or Azure.
+  </Tab>
+</Tabs>
+
+---
+
+## JSON
+
+Polars supports both standard JSON and newline-delimited JSON (NDJSON). NDJSON is strongly preferred for large files because it can be read in a streaming or lazy fashion.
+
+<Tabs>
+  <Tab title="Read JSON">
+    ```python
+    import polars as pl
+
+    df = pl.read_json("path/to/file.json")
+    ```
+  </Tab>
+  <Tab title="Read NDJSON">
+    NDJSON (one JSON object per line) can be read much more efficiently than standard JSON:
+
+    ```python
+    import polars as pl
+
+    df = pl.read_ndjson("path/to/file.ndjson")
+    ```
+  </Tab>
+  <Tab title="Write">
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame({"foo": [1, 2, 3], "bar": [None, "bak", "baz"]})
+
+    # Standard JSON
+    df.write_json("path/to/file.json")
+
+    # Newline-delimited JSON
+    df.write_ndjson("path/to/file.ndjson")
+    ```
+  </Tab>
+  <Tab title="Scan NDJSON (lazy)">
+    Only NDJSON supports lazy scanning:
+
+    ```python
+    import polars as pl
+
+    lf = pl.scan_ndjson("path/to/file.ndjson")
+    result = lf.filter(pl.col("id") > 10).collect()
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Standard JSON must be read eagerly. Use NDJSON when working with large files or when you want to take advantage of lazy evaluation and query pushdowns.
+</Note>
+
+---
+
+## Excel
+
+Reading and writing Excel files requires the optional `xlsx2csv` (read) or `openpyxl` / `xlsxwriter` (write) dependency.
+
+<Tabs>
+  <Tab title="Read">
+    ```python
+    import polars as pl
+
+    # Read the first sheet
+    df = pl.read_excel("path/to/file.xlsx")
+
+    # Read a specific sheet by name
+    df = pl.read_excel("path/to/file.xlsx", sheet_name="Sales")
+    ```
+  </Tab>
+  <Tab title="Write">
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame({"foo": [1, 2, 3], "bar": [None, "bak", "baz"]})
+
+    # Write to the default sheet
+    df.write_excel("path/to/file.xlsx")
+
+    # Write to a named worksheet
+    df.write_excel("path/to/file.xlsx", worksheet="Sales")
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Databases
+
+Polars provides two functions for reading from databases:
+
+- **`pl.read_database_uri`** — connect via a connection string (URI)
+- **`pl.read_database`** — connect via an existing connection object (e.g. SQLAlchemy)
+
+### Reading
+
+<Tabs>
+  <Tab title="read_database_uri">
+    Pass a connection URI and a SQL query. Polars uses [ConnectorX](https://github.com/sfu-db/connector-x) by default, which supports PostgreSQL, MySQL, SQL Server, Redshift, and more.
+
+    ```python
+    import polars as pl
+
+    uri = "postgresql://username:password@server:port/database"
+    query = "SELECT * FROM foo"
+
+    df = pl.read_database_uri(query=query, uri=uri)
+    ```
+
+    To use the ADBC engine instead (currently supports PostgreSQL, SQLite, Snowflake):
+
+    ```python
+    df = pl.read_database_uri(query=query, uri=uri, engine="adbc")
+    ```
+
+    Install the relevant engine first:
+
+    ```shell
+    # ConnectorX (default)
+    pip install connectorx
+
+    # ADBC for SQLite
+    pip install adbc-driver-sqlite
+
+    # ADBC for PostgreSQL
+    pip install adbc-driver-postgresql
+    ```
+  </Tab>
+  <Tab title="read_database">
+    Use `pl.read_database` when you already have a connection object, such as one created by SQLAlchemy:
+
+    ```python
+    import polars as pl
+    from sqlalchemy import create_engine
+
+    conn = create_engine("sqlite:///test.db")
+    query = "SELECT * FROM foo"
+
+    df = pl.read_database(query=query, connection=conn.connect())
+    ```
+
+    <Warning>
+      `pl.read_database` with a SQLAlchemy or DBAPI2 connection may be slower than `pl.read_database_uri` because some adapters load data row-wise into Python before converting to the columnar Arrow format.
+    </Warning>
+  </Tab>
+</Tabs>
+
+### Writing
+
+<Tabs>
+  <Tab title="SQLAlchemy (default)">
+    The default `write_database` engine uses SQLAlchemy. Install it along with Pandas (required for the conversion pathway):
+
+    ```shell
+    pip install SQLAlchemy pandas
+    ```
+
+    ```python
+    import polars as pl
+
+    uri = "postgresql://username:password@server:port/database"
+    df = pl.DataFrame({"foo": [1, 2, 3]})
+
+    df.write_database(table_name="records", connection=uri)
+    ```
+  </Tab>
+  <Tab title="ADBC">
+    ```python
+    import polars as pl
+
+    uri = "postgresql://username:password@server:port/database"
+    df = pl.DataFrame({"foo": [1, 2, 3]})
+
+    df.write_database(table_name="records", connection=uri, engine="adbc")
+    ```
+  </Tab>
+</Tabs>
+
+---
+
+## Cloud storage
+
+Polars can read from and write to AWS S3, Google Cloud Storage, and Azure Blob Storage. The API is identical across all three providers.
+
+Install the appropriate filesystem library first:
+
+```shell
+pip install fsspec s3fs adlfs gcsfs
+```
+
+### Reading
+
+```python
+import polars as pl
+
+# Eager read from S3 (also works with gs:// and abfss://)
+source = "s3://bucket/*.parquet"
+df = pl.read_parquet(source)
+```
+
+### Scanning with query optimisation
+
+Use `scan_*` functions to apply predicate and projection pushdowns **before** downloading data. This can dramatically reduce the amount of data transferred:
+
+```python
+import polars as pl
+
+source = "s3://bucket/*.parquet"
+
+df = (
+    pl.scan_parquet(source)
+    .filter(pl.col("id") < 100)
+    .select("id", "value")
+    .collect()
+)
+```
+
+### Authentication
+
+<AccordionGroup>
+  <Accordion title="storage_options dict">
+    Pass credentials directly as a dict via `storage_options`:
+
+    ```python
+    import polars as pl
+
+    source = "s3://bucket/*.parquet"
+    storage_options = {
+        "aws_access_key_id": "<secret>",
+        "aws_secret_access_key": "<secret>",
+        "aws_region": "us-east-1",
+    }
+
+    df = pl.scan_parquet(source, storage_options=storage_options).collect()
+    ```
+  </Accordion>
+
+  <Accordion title="CredentialProvider classes">
+    Use a built-in `pl.CredentialProvider*` class. For AWS, this supports profile selection and IAM role assumption:
+
+    ```python
+    import polars as pl
+
+    lf = pl.scan_parquet(
+        "s3://.../...",
+        credential_provider=pl.CredentialProviderAWS(
+            profile_name="...",
+            assume_role={
+                "RoleArn": "arn:aws:iam::123456789:role/my-role",
+                "RoleSessionName": "my-session",
+            },
+        ),
+    )
+
+    df = lf.collect()
+    ```
+  </Accordion>
+
+  <Accordion title="Custom credential function">
+    For environments requiring custom authentication logic (e.g. IAM role-chaining), provide a Python function:
+
+    ```python
+    import polars as pl
+
+    def get_credentials() -> pl.CredentialProviderFunctionReturn:
+        expiry = None
+        return {
+            "aws_access_key_id": "...",
+            "aws_secret_access_key": "...",
+            "aws_session_token": "...",
+        }, expiry
+
+    lf = pl.scan_parquet(
+        "s3://.../...",
+        credential_provider=get_credentials,
+    )
+
+    df = lf.collect()
+    ```
+
+    For Azure:
+
+    ```python
+    from azure.identity import DefaultAzureCredential
+
+    def credential_provider():
+        credential = DefaultAzureCredential(exclude_managed_identity_credential=True)
+        token = credential.get_token("https://storage.azure.com/.default")
+        return {"bearer_token": token.token}, token.expires_on
+
+    pl.scan_parquet(
+        "abfss://...@.../...",
+        credential_provider=credential_provider,
+    )
+    ```
+  </Accordion>
+
+  <Accordion title="Global default credential provider">
+    Configure a default credential provider once so every subsequent I/O call uses it automatically:
+
+    ```python
+    import polars as pl
+
+    pl.Config.set_default_credential_provider(
+        pl.CredentialProviderAWS(
+            profile_name="...",
+            assume_role={
+                "RoleArn": "...",
+                "RoleSessionName": "...",
+            },
+        )
+    )
+    ```
+  </Accordion>
+</AccordionGroup>
+
+### Retry configuration
+
+Control retry behaviour via `storage_options`:
+
+```python
+import polars as pl
+
+pl.scan_parquet(
+    "s3://bucket/*.parquet",
+    storage_options={
+        "max_retries": 3,
+        "retry_timeout_ms": 9873,
+        "retry_init_backoff_ms": 9874,
+        "retry_max_backoff_ms": 9875,
+        "retry_base_multiplier": 3.14159,
+    },
+)
+```
+
+### Writing to cloud
+
+Pass a cloud URL directly to any `write_*` method:
+
+```python
+import polars as pl
+
+df = pl.DataFrame(
+    {
+        "foo": ["a", "b", "c", "d", "d"],
+        "bar": [1, 2, 3, 4, 5],
+    }
+)
+
+df.write_parquet("s3://bucket/my_file.parquet")
+```
+
+To perform operations not yet natively supported (e.g. compressed CSV to S3), write to a Python file object instead:
+
+```python
+import polars as pl
+import s3fs
+import gzip
+
+df = pl.DataFrame({"foo": ["a", "b", "c"], "bar": [1, 2, 3]})
+
+fs = s3fs.S3FileSystem()
+with fs.open("s3://bucket/my_file.csv.gz", "wb") as cloud_f:
+    with gzip.open(cloud_f, "w") as f:
+        df.write_csv(f)
+```
+
+### Scanning with PyArrow (Hive partitioning)
+
+For partitioned datasets such as Hive-partitioned Parquet, use a PyArrow dataset as the source:
+
+```python
+import polars as pl
+import pyarrow.dataset as ds
+
+dset = ds.dataset("s3://my-partitioned-folder/", format="parquet")
+
+result = (
+    pl.scan_pyarrow_dataset(dset)
+    .filter(pl.col("foo") == "a")
+    .select(["foo", "bar"])
+    .collect()
+)
+```

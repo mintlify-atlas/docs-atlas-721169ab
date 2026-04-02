@@ -1,0 +1,125 @@
+---
+title: "Introduction to Polars"
+description: "Polars is an extremely fast analytical query engine for DataFrames, written in Rust with front ends for Python, Rust, Node.js, and R."
+---
+
+Polars is an analytical query engine designed for DataFrames. It is built from the ground up in Rust
+for speed, safety, and correctness — and provides expressive, typed APIs in Python, Rust, Node.js, and R.
+
+## What makes Polars fast
+
+Polars achieves its performance through several architectural decisions working in concert:
+
+<CardGroup cols={2}>
+  <Card title="Apache Arrow columnar format" icon="table-columns">
+    Polars is built on the [Apache Arrow columnar format](https://arrow.apache.org/docs/format/Columnar.html),
+    enabling cache-efficient memory access and zero-copy data sharing with other Arrow-compatible tools.
+  </Card>
+  <Card title="Written in Rust" icon="bolt">
+    The entire engine is implemented in Rust, giving Polars memory safety without a garbage collector
+    and predictable, low-latency execution with no runtime overhead.
+  </Card>
+  <Card title="SIMD vectorization" icon="microchip">
+    Polars exploits SIMD (Single Instruction, Multiple Data) CPU instructions to process multiple
+    data elements in a single clock cycle, dramatically accelerating numerical operations.
+  </Card>
+  <Card title="Multi-threaded by default" icon="server">
+    All operations are parallelized across all available CPU cores automatically. There is no need to
+    partition data or write parallel code manually.
+  </Card>
+</CardGroup>
+
+### Import time comparison
+
+Because Polars has zero required dependencies, its import time is a fraction of equivalent libraries:
+
+| Library | Import time |
+| ------- | ----------- |
+| polars  | 70 ms       |
+| numpy   | 104 ms      |
+| pandas  | 520 ms      |
+
+## Key features
+
+- **Lazy and eager execution** — run queries immediately or build an optimized plan and execute it later
+- **Streaming** — process datasets larger than available RAM with `collect(engine='streaming')`
+- **Query optimization** — the lazy API automatically rewrites queries for efficiency (predicate pushdown, projection pushdown, common subplan elimination)
+- **Powerful expression API** — composable, context-aware expressions that support expression expansion, horizontal operations, and more
+- **SQL support** — query DataFrames directly with SQL via `pl.SQLContext`
+
+## A first look
+
+The example below comes directly from the Polars source. It creates a DataFrame, filters rows, and
+prints the result — all in a few lines:
+
+```python
+import polars as pl
+
+df = pl.DataFrame(
+    {
+        "name": ["Alice", "Bob", "Charlie"],
+        "age": [25, 30, 35],
+        "city": ["New York", "London", "Tokyo"],
+    }
+)
+
+df.filter(pl.col("age") > 28)
+```
+
+```text
+shape: (2, 3)
+┌─────────┬─────┬────────┐
+│ name    ┆ age ┆ city   │
+│ ---     ┆ --- ┆ ---    │
+│ str     ┆ i64 ┆ str    │
+╞═════════╪═════╪════════╡
+│ Bob     ┆ 30  ┆ London │
+│ Charlie ┆ 35  ┆ Tokyo  │
+└─────────┴─────┴────────┘
+```
+
+## Language support
+
+Polars provides official front ends for four languages. The core engine is shared — only the API
+surface differs.
+
+| Language | Package              | Docs |
+| -------- | -------------------- | ---- |
+| Python   | `pip install polars` | [Python API reference](https://docs.pola.rs/api/python/stable/reference/index.html) |
+| Rust     | `cargo add polars`   | [Rust API reference](https://docs.rs/polars/latest/polars/) |
+| Node.js  | `npm install nodejs-polars` | [Node.js API reference](https://pola-rs.github.io/nodejs-polars/index.html) |
+| R        | `install.packages("polars", repos = "https://community.r-multiverse.org")` | [R API reference](https://pola-rs.github.io/r-polars/index.html) |
+
+## How Polars compares to pandas
+
+Polars is not a drop-in replacement for pandas. It is a different kind of tool designed around
+different constraints:
+
+| Capability | Polars | pandas |
+| ---------- | ------ | ------ |
+| Execution model | Lazy (optimized) + eager | Eager only |
+| Parallelism | Automatic multi-threaded | Single-threaded by default |
+| Memory layout | Apache Arrow columnar | NumPy-based (row-major options) |
+| Larger-than-RAM data | Yes (streaming engine) | No |
+| Consistent null handling | Yes (uses Arrow nulls) | Inconsistent (`NaN` vs `None`) |
+| Index | No index — columns only | Index on every DataFrame |
+| Import time | ~70 ms | ~520 ms |
+
+<Note>
+  Polars can convert to and from pandas DataFrames using `pl.from_pandas()` and
+  `df.to_pandas()`. Install the `pandas` extra to enable this: `pip install polars[pandas]`.
+</Note>
+
+## Where to go next
+
+<CardGroup cols={3}>
+  <Card title="Installation" icon="download" href="/installation">
+    Install Polars for Python, Rust, Node.js, or R. Learn about optional feature flags.
+  </Card>
+  <Card title="Quick start" icon="rocket" href="/quickstart">
+    A complete working tutorial: create a DataFrame, read a CSV, filter, group, and use the lazy API.
+  </Card>
+  <Card title="Concepts" icon="book" href="https://docs.pola.rs/user-guide/concepts/">
+    Understand expressions, contexts, the lazy API, and how Polars models data.
+  </Card>
+</CardGroup>

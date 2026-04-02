@@ -1,0 +1,275 @@
+---
+title: "Series"
+description: "Reference for the Polars Series class — construction, arithmetic, comparison, statistical methods, namespaces, casting, and null handling."
+---
+
+A `Series` represents a single typed column. It has a name, a data type (`dtype`), and a
+fixed-length array of values. Series are the building blocks of a `DataFrame` and can be
+operated on independently.
+
+## Construction
+
+```python
+class Series:
+    def __init__(
+        self,
+        name: str | ArrayLike | None = None,
+        values: ArrayLike | None = None,
+        dtype: PolarsDataType | None = None,
+        *,
+        strict: bool = True,
+        nan_to_null: bool = False,
+    ) -> None: ...
+```
+
+`ArrayLike` covers Python sequences, NumPy arrays, PyArrow arrays, and pandas Series.
+
+```python
+import polars as pl
+
+s = pl.Series("scores", [8.1, 9.4, 7.7])
+s = pl.Series("flags", [True, False, True], dtype=pl.Boolean)
+
+# dtype is inferred from the first non-null value when strict=True
+s = pl.Series("ids", [1, 2, None, 4])   # dtype: Int64 (null is allowed)
+```
+
+---
+
+## Arithmetic operators
+
+Series support standard arithmetic with other Series or scalars. Mismatched dtypes are
+cast according to Polars type-promotion rules.
+
+```python
+a = pl.Series("a", [1, 2, 3])
+b = pl.Series("b", [10, 20, 30])
+
+a + b        # Series [11, 22, 33]
+a - b        # Series [-9, -18, -27]
+a * b        # Series [10, 40, 90]
+a / b        # Series [0.1, 0.1, 0.1]  (always float)
+a // b       # Series [0, 0, 0]        (floor division)
+a % b        # Series [1, 2, 3]        (modulo)
+a ** 2       # Series [1, 4, 9]
+```
+
+---
+
+## Comparison operators
+
+Comparison returns a Boolean Series.
+
+```python
+s = pl.Series("x", [1, 2, 3, None])
+
+s == 2       # [false, true, false, null]
+s != 2       # [true, false, true, null]
+s > 1        # [false, true, true, null]
+s >= 2       # [false, true, true, null]
+s < 3        # [true, true, false, null]
+s <= 2       # [true, true, false, null]
+```
+
+<Note>
+Comparisons involving `null` always produce `null`, not `False`. Use `is_null()` to detect nulls explicitly.
+</Note>
+
+---
+
+## Statistical methods
+
+| Method | Signature | Description |
+|--------|-----------|-------------|
+| `sum` | `sum() -> int \| float \| Decimal` | Sum of all non-null values |
+| `mean` | `mean() -> PythonLiteral \| None` | Arithmetic mean |
+| `std` | `std(ddof: int = 1) -> float \| timedelta \| None` | Standard deviation |
+| `var` | `var(ddof: int = 1) -> float \| timedelta \| None` | Variance |
+| `min` | `min() -> PythonLiteral \| None` | Minimum value |
+| `max` | `max() -> PythonLiteral \| None` | Maximum value |
+| `count` | `count() -> int` | Number of non-null values |
+| `n_unique` | `n_unique() -> int` | Number of distinct values |
+
+```python
+s = pl.Series("data", [3, 1, 4, 1, 5, 9, 2, 6])
+
+s.sum()       # 31
+s.mean()      # 3.875
+s.std()       # 2.588...
+s.min()       # 1
+s.max()       # 9
+s.count()     # 8
+s.n_unique()  # 7
+```
+
+---
+
+## Casting
+
+```python
+def cast(
+    self,
+    dtype: PolarsDataType,
+    *,
+    strict: bool = True,
+) -> Series
+```
+
+`strict=True` raises on overflow or precision loss; `strict=False` silently wraps or
+truncates.
+
+```python
+s = pl.Series("x", [1, 2, 3])
+s.cast(pl.Float64)
+s.cast(pl.String)
+
+dates = pl.Series("d", ["2024-01-01", "2024-06-15"])
+dates.cast(pl.Date)
+```
+
+---
+
+## Null handling
+
+| Method | Signature | Returns | Description |
+|--------|-----------|---------|-------------|
+| `is_null` | `is_null() -> Series` | `Boolean` Series | `True` where value is null |
+| `drop_nulls` | `drop_nulls() -> Series` | Series | Remove null values |
+| `fill_null` | `fill_null(value, strategy, limit)` | Series | Replace null values |
+
+```python
+s = pl.Series("x", [1, None, 3, None, 5])
+
+s.is_null()              # [false, true, false, true, false]
+s.drop_nulls()           # [1, 3, 5]
+s.fill_null(0)           # [1, 0, 3, 0, 5]
+s.fill_null(strategy="forward")   # [1, 1, 3, 3, 5]
+s.fill_null(strategy="backward")  # [1, 3, 3, 5, 5]
+```
+
+`fill_null` signature:
+
+```python
+def fill_null(
+    self,
+    value: PythonLiteral | Series | Expr | None = None,
+    strategy: FillNullStrategy | None = None,
+    limit: int | None = None,
+    *,
+    matches_supertype: bool = True,
+) -> Series
+```
+
+---
+
+## String namespace (`str`)
+
+Access via `series.str.*`. Applies to Series with dtype `String`.
+
+<AccordionGroup>
+  <Accordion title="Common str methods">
+    | Method | Description |
+    |--------|-------------|
+    | `str.len_chars()` | Number of Unicode characters |
+    | `str.len_bytes()` | Number of bytes |
+    | `str.to_uppercase()` | Convert to upper case |
+    | `str.to_lowercase()` | Convert to lower case |
+    | `str.to_titlecase()` | Convert to title case |
+    | `str.strip_chars(characters)` | Strip leading/trailing characters |
+    | `str.contains(pattern, literal)` | Boolean mask — substring / regex match |
+    | `str.starts_with(prefix)` | Boolean mask |
+    | `str.ends_with(suffix)` | Boolean mask |
+    | `str.extract(pattern, group_index)` | Extract regex capture group |
+    | `str.replace(pattern, value)` | Replace first match |
+    | `str.replace_all(pattern, value)` | Replace all matches |
+    | `str.split(by)` | Split into a List\[String\] column |
+    | `str.to_date(format)` | Parse to `Date` |
+    | `str.to_datetime(format)` | Parse to `Datetime` |
+    | `str.json_path_match(json_path)` | Extract field via JSON path |
+
+    ```python
+    s = pl.Series("name", ["Alice Smith", "Bob Jones"])
+
+    s.str.to_uppercase()              # ["ALICE SMITH", "BOB JONES"]
+    s.str.contains("Smith")          # [true, false]
+    s.str.split(" ")                  # [["Alice","Smith"], ["Bob","Jones"]]
+    s.str.extract(r"(\w+)\s", 1)     # ["Alice", "Bob"]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Temporal namespace (`dt`)
+
+Access via `series.dt.*`. Applies to `Date`, `Datetime`, `Time`, and `Duration` Series.
+
+<AccordionGroup>
+  <Accordion title="Common dt methods">
+    | Method | Description |
+    |--------|-------------|
+    | `dt.year()` | Year component |
+    | `dt.month()` | Month (1–12) |
+    | `dt.day()` | Day of month |
+    | `dt.hour()` | Hour (0–23) |
+    | `dt.minute()` | Minute (0–59) |
+    | `dt.second()` | Second (0–59) |
+    | `dt.weekday()` | Day of week (Monday = 1) |
+    | `dt.truncate(every)` | Floor to time unit |
+    | `dt.strftime(format)` | Format as string |
+    | `dt.to_string(format)` | Format as string |
+
+    ```python
+    s = pl.Series("ts", ["2024-03-15", "2024-07-04"]).cast(pl.Date)
+
+    s.dt.year()      # [2024, 2024]
+    s.dt.month()     # [3, 7]
+    s.dt.day()       # [15, 4]
+    s.dt.weekday()   # [5, 4]  (Fri, Thu)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## List namespace (`list`)
+
+Access via `series.list.*`. Applies to Series with dtype `List[*]`.
+
+<AccordionGroup>
+  <Accordion title="Common list methods">
+    | Method | Description |
+    |--------|-------------|
+    | `list.len()` | Length of each inner list |
+    | `list.get(index)` | Element at index |
+    | `list.first()` / `list.last()` | First or last element |
+    | `list.sum()` / `list.mean()` / `list.min()` / `list.max()` | Element-wise aggregation |
+    | `list.sort(descending)` | Sort each inner list |
+    | `list.unique()` | Unique elements per list |
+    | `list.contains(item)` | Whether each list contains `item` |
+    | `list.join(separator)` | Join elements into a string |
+    | `list.concat(other)` | Concatenate two list columns |
+
+    ```python
+    s = pl.Series("vals", [[1, 2, 3], [4, 5], [6]])
+
+    s.list.len()     # [3, 2, 1]
+    s.list.sum()     # [6, 9, 6]
+    s.list.get(0)    # [1, 4, 6]
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Common properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `s.name` | `str` | Series name |
+| `s.dtype` | `DataType` | Element data type |
+| `s.len()` | `int` | Number of elements (including nulls) |
+| `s.shape` | `tuple[int]` | `(len,)` |
+| `s.is_empty()` | `bool` | `True` if length is 0 |
+| `s.null_count()` | `int` | Number of null values |
+| `s.has_nulls()` | `bool` | `True` if any nulls are present |

@@ -1,0 +1,456 @@
+---
+title: "DataFrame"
+description: "Reference for the Polars DataFrame class — construction, selection, aggregation, joining, reshaping, and output."
+---
+
+`DataFrame` is Polars' two-dimensional, column-oriented, in-memory data structure.
+Every column is a `Series`; all columns share the same length.
+
+## Construction
+
+<AccordionGroup>
+  <Accordion title="From a dict">
+    The most common path. Keys become column names; values must be sequences or ranges.
+
+    ```python
+    import polars as pl
+
+    df = pl.DataFrame(
+        {
+            "name": ["Alice", "Bob", "Charlie"],
+            "age": [25, 30, 35],
+            "score": [8.1, 9.4, 7.7],
+        }
+    )
+    ```
+
+    Pass `schema` to override inferred types:
+
+    ```python
+    df = pl.DataFrame(
+        {"col1": [0, 2], "col2": [3, 7]},
+        schema={"col1": pl.Float32, "col2": pl.Int64},
+    )
+    ```
+  </Accordion>
+
+  <Accordion title="DataFrame(data, schema, schema_overrides, strict, orient, infer_schema_length, nan_to_null, height)">
+    ```python
+    class DataFrame:
+        def __init__(
+            self,
+            data: dict | Sequence | ndarray | Series | pandas.DataFrame | None = None,
+            schema: Sequence[str] | SchemaDict | None = None,
+            schema_overrides: SchemaDict | None = None,
+            *,
+            strict: bool = True,
+            orient: Literal["col", "row"] | None = None,
+            infer_schema_length: int | None = 100,
+            nan_to_null: bool = False,
+            height: int | None = None,
+        ) -> None: ...
+    ```
+
+    | Parameter | Type | Default | Description |
+    |-----------|------|---------|-------------|
+    | `data` | dict, Sequence, ndarray, Series, pandas.DataFrame | `None` | Input data |
+    | `schema` | Sequence[str] \| SchemaDict | `None` | Column names and/or dtypes |
+    | `schema_overrides` | SchemaDict | `None` | Override dtypes for specific columns |
+    | `strict` | bool | `True` | Raise on type mismatch; if `False`, cast or set null |
+    | `orient` | `'col'` \| `'row'` | `None` | Interpret 2-D data as columns or rows |
+    | `infer_schema_length` | int \| None | `100` | Rows to scan for inference |
+    | `nan_to_null` | bool | `False` | Convert `np.nan` to `null` |
+  </Accordion>
+
+  <Accordion title="pl.from_dict / pl.from_dicts / pl.from_records / pl.from_arrow / pl.from_pandas">
+    ```python
+    # from a plain dict
+    df = pl.from_dict({"a": [1, 2], "b": [3, 4]})
+
+    # from a list of row dicts
+    df = pl.from_dicts([{"a": 1, "b": 3}, {"a": 2, "b": 4}])
+
+    # from a list of tuples / sequences
+    df = pl.from_records([[1, 3], [2, 4]], schema=["a", "b"])
+
+    # from a PyArrow Table
+    import pyarrow as pa
+    table = pa.table({"a": [1, 2], "b": [3, 4]})
+    df = pl.from_arrow(table)
+
+    # from a pandas DataFrame
+    import pandas as pd
+    pdf = pd.DataFrame({"a": [1, 2], "b": [3, 4]})
+    df = pl.from_pandas(pdf)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Selection
+
+### `select`
+
+```python
+def select(
+    self,
+    *exprs: IntoExpr | Iterable[IntoExpr],
+    **named_exprs: IntoExpr,
+) -> DataFrame
+```
+
+Project columns, rename them, or derive new ones. Columns not mentioned are dropped.
+
+```python
+df.select("foo", "bar")
+df.select(pl.col("foo"), pl.col("bar") + 1)
+df.select(threshold=pl.when(pl.col("foo") > 2).then(10).otherwise(0))
+```
+
+### `filter`
+
+```python
+def filter(
+    self,
+    *predicates: IntoExprColumn | Iterable[IntoExprColumn] | bool | list[bool],
+    **constraints: Any,
+) -> DataFrame
+```
+
+Keep rows where every predicate evaluates to `True`. Multiple predicates are combined with `&`.
+
+```python
+df.filter(pl.col("age") > 28)
+df.filter(pl.col("city") == "London", pl.col("score") > 8.0)
+df.filter(age=30)          # keyword shorthand: col("age") == 30
+```
+
+### `with_columns`
+
+```python
+def with_columns(
+    self,
+    *exprs: IntoExpr | Iterable[IntoExpr],
+    **named_exprs: IntoExpr,
+) -> DataFrame
+```
+
+Add or replace columns. Existing columns not mentioned are retained.
+
+```python
+df.with_columns(
+    pl.col("age").alias("age_copy"),
+    double_score=(pl.col("score") * 2),
+)
+```
+
+---
+
+## Aggregation
+
+### `group_by` + `agg`
+
+```python
+def group_by(
+    self,
+    *by: IntoExpr | Iterable[IntoExpr],
+    maintain_order: bool = False,
+    **named_by: IntoExpr,
+) -> GroupBy
+```
+
+Returns a `GroupBy` object. Call `.agg()` on it to compute group-wise aggregations.
+
+```python
+(
+    df
+    .group_by("city")
+    .agg(
+        pl.col("score").mean().alias("avg_score"),
+        pl.col("age").max().alias("max_age"),
+        pl.len().alias("count"),
+    )
+)
+```
+
+Set `maintain_order=True` to preserve input row order for groups (slower).
+
+---
+
+## Joining
+
+### `join`
+
+```python
+def join(
+    self,
+    other: DataFrame,
+    on: str | Expr | Sequence[str | Expr] | None = None,
+    how: JoinStrategy = "inner",
+    *,
+    left_on: str | Expr | Sequence[str | Expr] | None = None,
+    right_on: str | Expr | Sequence[str | Expr] | None = None,
+    suffix: str = "_right",
+    validate: JoinValidation = "m:m",
+    nulls_equal: bool = False,
+    coalesce: bool | None = None,
+    maintain_order: MaintainOrderJoin | None = None,
+) -> DataFrame
+```
+
+`how` accepts `'inner'` (default), `'left'`, `'right'`, `'full'`, `'semi'`, `'anti'`, or `'cross'`.
+
+```python
+left.join(right, on="id")
+left.join(right, left_on="user_id", right_on="id", how="left")
+```
+
+### `join_asof`
+
+```python
+def join_asof(
+    self,
+    other: DataFrame,
+    *,
+    left_on: str | None = None,
+    right_on: str | None = None,
+    on: str | None = None,
+    by_left: str | Sequence[str] | None = None,
+    by_right: str | Sequence[str] | None = None,
+    by: str | Sequence[str] | None = None,
+    strategy: AsofJoinStrategy = "backward",
+    suffix: str = "_right",
+    tolerance: int | float | timedelta | str | None = None,
+    coalesce: bool = True,
+) -> DataFrame
+```
+
+Asof (nearest-key) join, typically used for time-series data.
+
+```python
+trades.join_asof(quotes, on="timestamp", by="symbol", strategy="backward")
+```
+
+---
+
+## Sorting
+
+### `sort`
+
+```python
+def sort(
+    self,
+    by: IntoExpr | Iterable[IntoExpr],
+    *more_by: IntoExpr,
+    descending: bool | Sequence[bool] = False,
+    nulls_last: bool | Sequence[bool] = False,
+    multithreaded: bool = True,
+    maintain_order: bool = False,
+) -> DataFrame
+```
+
+```python
+df.sort("age")
+df.sort(["city", "score"], descending=[False, True])
+```
+
+---
+
+## Reshaping
+
+### `pivot`
+
+```python
+def pivot(
+    self,
+    on: ColumnNameOrSelector | Sequence[ColumnNameOrSelector],
+    on_columns: Sequence[Any] | pl.Series | pl.DataFrame | None = None,
+    *,
+    index: ColumnNameOrSelector | Sequence[ColumnNameOrSelector] | None = None,
+    values: ColumnNameOrSelector | Sequence[ColumnNameOrSelector] | None = None,
+    aggregate_function: PivotAgg | Expr | None = None,
+    maintain_order: bool = True,
+    sort_columns: bool = False,
+    separator: str = "_",
+    column_naming: Literal["auto", "combine"] = "auto",
+) -> DataFrame
+```
+
+Pivot `on` column values into new columns.
+
+```python
+df.pivot(on="category", index="date", values="amount", aggregate_function="sum")
+```
+
+### `unpivot`
+
+```python
+def unpivot(
+    self,
+    on: ColumnNameOrSelector | Sequence[ColumnNameOrSelector] | None = None,
+    *,
+    index: ColumnNameOrSelector | Sequence[ColumnNameOrSelector] | None = None,
+    variable_name: str | None = None,
+    value_name: str | None = None,
+) -> DataFrame
+```
+
+Melt (wide → long) format. Equivalent to `pandas.DataFrame.melt`.
+
+```python
+df.unpivot(on=["jan", "feb", "mar"], index="city")
+```
+
+### `transpose`
+
+```python
+def transpose(
+    self,
+    *,
+    include_header: bool = False,
+    header_name: str = "column",
+    column_names: str | Iterable[str] | None = None,
+) -> DataFrame
+```
+
+```python
+df.transpose(include_header=True, column_names=["r1", "r2", "r3"])
+```
+
+---
+
+## Output
+
+### `write_csv`
+
+```python
+def write_csv(
+    self,
+    file: str | Path | IO[str] | IO[bytes] | None = None,
+    *,
+    include_bom: bool = False,
+    compression: Literal["uncompressed", "gzip", "zstd"] = "uncompressed",
+    compression_level: int | None = None,
+    include_header: bool = True,
+    separator: str = ",",
+    line_terminator: str = "\n",
+    quote_char: str = '"',
+    batch_size: int = 1024,
+    datetime_format: str | None = None,
+    date_format: str | None = None,
+    time_format: str | None = None,
+    float_scientific: bool | None = None,
+    float_precision: int | None = None,
+    null_value: str | None = None,
+    quote_style: CsvQuoteStyle | None = None,
+) -> str | None
+```
+
+Returns a `str` when `file=None`, otherwise writes to the given path/file-object.
+
+```python
+csv_string = df.write_csv()                    # to string
+df.write_csv("output.csv")                     # to file
+df.write_csv("output.csv.gz", compression="gzip")
+```
+
+### `write_parquet`
+
+```python
+def write_parquet(
+    self,
+    file: str | Path | IO[bytes],
+    *,
+    compression: ParquetCompression = "zstd",
+    compression_level: int | None = None,
+    statistics: bool | str | dict[str, bool] = True,
+    row_group_size: int | None = None,
+    data_page_size: int | None = None,
+    use_pyarrow: bool = False,
+    pyarrow_options: dict[str, Any] | None = None,
+    partition_by: str | Sequence[str] | None = None,
+) -> None
+```
+
+`compression` accepts `'lz4'`, `'uncompressed'`, `'snappy'`, `'gzip'`, `'brotli'`, or `'zstd'` (default).
+
+```python
+df.write_parquet("output.parquet")
+df.write_parquet("output.parquet", compression="snappy")
+```
+
+### `write_json`
+
+```python
+def write_json(
+    self,
+    file: IOBase | str | Path | None = None,
+) -> str | None
+```
+
+```python
+json_str = df.write_json()
+df.write_json("output.json")
+```
+
+### `to_pandas`
+
+```python
+def to_pandas(
+    self,
+    *,
+    use_pyarrow_extension_array: bool = False,
+) -> pandas.DataFrame
+```
+
+```python
+pdf = df.to_pandas()
+```
+
+### `to_arrow`
+
+```python
+def to_arrow(
+    self,
+    *,
+    compat_level: CompatLevel | None = None,
+) -> pyarrow.Table
+```
+
+```python
+table = df.to_arrow()
+```
+
+---
+
+## Common properties
+
+| Property | Returns | Description |
+|----------|---------|-------------|
+| `df.shape` | `tuple[int, int]` | `(n_rows, n_cols)` |
+| `df.height` | `int` | Number of rows |
+| `df.width` | `int` | Number of columns |
+| `df.columns` | `list[str]` | Column names |
+| `df.dtypes` | `list[DataType]` | Column data types |
+| `df.schema` | `Schema` | `{name: dtype}` mapping |
+| `df.is_empty()` | `bool` | `True` if zero rows |
+
+---
+
+## Conversion to LazyFrame
+
+```python
+def lazy(self) -> LazyFrame
+```
+
+Convert to a `LazyFrame` to compose a query without immediate execution:
+
+```python
+lf = df.lazy().filter(pl.col("age") > 30).sort("score")
+result = lf.collect()
+```
+
+<Note>
+`lazy()` is zero-copy. The underlying data is not duplicated.
+</Note>

@@ -1,0 +1,327 @@
+---
+title: "Installation"
+description: "Install Polars for Python, Rust, Node.js, or R. Covers pip, Cargo, feature flags, and optional dependencies."
+---
+
+Polars is available as a library for Python, Rust, Node.js, and R. Installation is as simple as
+invoking the package manager for your language.
+
+<Tabs>
+  <Tab title="Python">
+    Install the latest release from PyPI:
+
+    ```bash
+    pip install polars
+    ```
+
+    Import it in your code:
+
+    ```python
+    import polars as pl
+    ```
+
+    To see the installed version and the status of all optional dependencies:
+
+    ```python
+    pl.show_versions()
+    ```
+  </Tab>
+  <Tab title="Rust">
+    Add Polars to your `Cargo.toml`. The `lazy` feature is recommended for most use cases:
+
+    ```bash
+    cargo add polars -F lazy
+    ```
+
+    Or add it manually to `Cargo.toml`:
+
+    ```toml
+    [dependencies]
+    polars = { version = "0.26.1", features = ["lazy", "temporal", "describe", "json", "parquet", "dtype-datetime"] }
+    ```
+
+    Import the prelude in your Rust code:
+
+    ```rust
+    use polars::prelude::*;
+    ```
+  </Tab>
+  <Tab title="Node.js">
+    Install the Node.js bindings from npm:
+
+    ```bash
+    npm install nodejs-polars
+    ```
+
+    See the [Node.js API reference](https://pola-rs.github.io/nodejs-polars/index.html) for usage.
+  </Tab>
+  <Tab title="R">
+    Install from R-multiverse:
+
+    ```r
+    install.packages("polars", repos = "https://community.r-multiverse.org")
+    ```
+
+    See the [R API reference](https://pola-rs.github.io/r-polars/index.html) for usage.
+  </Tab>
+</Tabs>
+
+## Big index
+
+By default, Polars DataFrames are limited to 2³² rows (~4.3 billion). To raise this limit to 2⁶⁴
+(~18 quintillion rows), enable the big index extension:
+
+<Tabs>
+  <Tab title="Python">
+    ```bash
+    pip install polars[rt64]
+    ```
+  </Tab>
+  <Tab title="Rust">
+    ```bash
+    cargo add polars -F bigidx
+    ```
+
+    Or in `Cargo.toml`:
+
+    ```toml
+    [dependencies]
+    polars = { version = "x", features = ["bigidx"] }
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Only enable the big index if you expect more than 2³² (~4.2 billion) rows. The default build is
+  faster and uses less memory because many internal data structures are more cache-efficient with
+  32-bit indices.
+</Note>
+
+## Legacy CPU support
+
+<Tabs>
+  <Tab title="Python">
+    To run Polars on an older CPU without
+    [AVX](https://en.wikipedia.org/wiki/Advanced_Vector_Extensions) support (pre-2011 hardware, or
+    x86-64 Python on Apple Silicon under Rosetta), install:
+
+    ```bash
+    pip install polars[rtcompat]
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  The `rtcompat` build disables AVX and other modern SIMD target features. Use it only when
+  targeting hardware that predates AVX support (roughly 2011 and earlier) or when running under
+  Rosetta emulation on Apple Silicon.
+</Note>
+
+## Python feature flags
+
+The core `pip install polars` includes no optional dependencies. Install extras as needed to
+minimize your environment's footprint. Combine multiple extras in a single install command:
+
+```bash
+pip install 'polars[numpy,fsspec]'
+```
+
+Throughout the user guide, individual pages note which extras are required for a given feature.
+
+### All
+
+| Tag | Description |
+| --- | ----------- |
+| `all` | Install all optional dependencies. |
+
+### GPU
+
+| Tag | Description |
+| --- | ----------- |
+| `gpu` | Run queries on NVIDIA GPUs. |
+
+<Note>
+  See the [GPU support guide](https://docs.pola.rs/user-guide/gpu-support/) for detailed
+  prerequisites and setup instructions.
+</Note>
+
+### Interoperability
+
+| Tag | Description |
+| --- | ----------- |
+| `pandas` | Convert data to and from pandas DataFrames and Series. |
+| `numpy` | Convert data to and from NumPy arrays. |
+| `pyarrow` | Convert data to and from PyArrow tables and arrays. |
+| `pydantic` | Convert data from Pydantic models to Polars. |
+
+### Excel
+
+| Tag | Description |
+| --- | ----------- |
+| `calamine` | Read Excel files with the calamine engine. |
+| `openpyxl` | Read Excel files with the openpyxl engine. |
+| `xlsx2csv` | Read Excel files with the xlsx2csv engine. |
+| `xlsxwriter` | Write Excel files with the XlsxWriter engine. |
+| `excel` | Install all supported Excel engines. |
+
+### Database
+
+| Tag | Description |
+| --- | ----------- |
+| `adbc` | Read from and write to databases with the Arrow Database Connectivity (ADBC) engine. |
+| `connectorx` | Read from databases with the ConnectorX engine. |
+| `sqlalchemy` | Write to databases with the SQLAlchemy engine. |
+| `database` | Install all supported database engines. |
+
+### Cloud
+
+| Tag | Description |
+| --- | ----------- |
+| `fsspec` | Read from and write to remote file systems (S3, Azure Blob, GCS, etc.). |
+
+### Other I/O
+
+| Tag | Description |
+| --- | ----------- |
+| `deltalake` | Read from and write to Delta tables. |
+| `iceberg` | Read from Apache Iceberg tables. |
+
+### Other
+
+| Tag | Description |
+| --- | ----------- |
+| `async` | Collect `LazyFrame`s asynchronously. |
+| `cloudpickle` | Serialize user-defined functions. |
+| `graph` | Visualize `LazyFrame` query plans as a graph. |
+| `plot` | Plot DataFrames through the `plot` namespace. |
+| `style` | Style DataFrames through the `style` namespace. |
+| `timezone` | Timezone support (only needed on Windows). |
+
+## Rust feature flags
+
+The Rust crate exposes a large set of opt-in features. Enable only what you need to keep compile
+times and binary size in check:
+
+<AccordionGroup>
+  <Accordion title="Additional data types">
+    - `dtype-date`
+    - `dtype-datetime`
+    - `dtype-time`
+    - `dtype-duration`
+    - `dtype-i8`
+    - `dtype-i16`
+    - `dtype-i128`
+    - `dtype-u8`
+    - `dtype-u16`
+    - `dtype-u128`
+    - `dtype-categorical`
+    - `dtype-struct`
+  </Accordion>
+
+  <Accordion title="Lazy API and SQL">
+    - `lazy` — enable the lazy API
+      - `regex` — use regexes in column selection
+      - `dot_diagram` — create dot diagrams from lazy logical plans
+    - `sql` — pass SQL queries to Polars
+    - `streaming` — process datasets larger than available RAM
+    - `cse` — enable common subplan elimination optimization
+  </Accordion>
+
+  <Accordion title="IO">
+    - `serde` — serde serialization and deserialization (JSON and other serde formats)
+    - `serde-lazy` — serde support for lazy plans
+    - `parquet` — read Apache Parquet format
+    - `json` — JSON serialization
+    - `ipc` — Arrow IPC format serialization
+    - `decompress` — automatically infer and decompress CSV compression (gzip, zlib, zstd)
+  </Accordion>
+
+  <Accordion title="DataFrame operations">
+    - `dynamic_group_by` — group by time window; also enables rolling window group by
+    - `sort_multiple` — sort a DataFrame on multiple columns
+    - `rows` — create a DataFrame from rows; also enables `pivot` and `transpose`
+    - `join_asof` — join on nearest key instead of exact equality
+    - `cross_join` — Cartesian product of two DataFrames
+    - `semi_anti_join` — SEMI and ANTI joins
+    - `row_hash` — hash DataFrame rows to `UInt64Chunked`
+    - `diagonal_concat` — concatenate DataFrames with different schemas
+    - `dataframe_arithmetic` — arithmetic between DataFrames and Series
+    - `partition_by` — split into multiple DataFrames by group
+  </Accordion>
+
+  <Accordion title="Series and expression operations">
+    - `is_in` — membership check in a Series
+    - `zip_with` — zip two Series or ChunkedArrays
+    - `round_series` — round float columns
+    - `repeat_by` — repeat elements by a count from another array
+    - `is_first_distinct` / `is_last_distinct` — unique value checks
+    - `checked_arithmetic` — returns `None` on invalid arithmetic operations
+    - `dot_product` — dot/inner product on Series and expressions
+    - `concat_str` — concatenate string data in linear time
+    - `mode` — return the most frequently occurring value(s)
+    - `cum_agg` — `cum_sum`, `cum_min`, `cum_max`
+    - `rolling_window` — rolling window functions such as `rolling_mean`
+    - `interpolate` — interpolate intermediate `None` values
+    - `extract_jsonpath` — run JSONPath queries on `StringChunked`
+    - `list` — list utilities including `list_gather`
+    - `rank` — ranking algorithms
+    - `moment` — kurtosis and skew statistics
+    - `ewma` — exponential moving average windows
+    - `diff` — element-wise difference
+    - `pct_change` — compute change percentages
+    - `log` — logarithms for Series
+    - `trigonometry` — trigonometric functions
+    - `arg_where` — get indices where a condition holds
+    - `search_sorted` — find insertion indices to maintain order
+  </Accordion>
+
+  <Accordion title="Performance">
+    - `nightly` — nightly-only features including SIMD and specialization
+    - `performant` — additional fast paths (slower compile times)
+    - `bigidx` — enable 64-bit row indices for DataFrames exceeding 2³² rows
+  </Accordion>
+
+  <Accordion title="Formatting">
+    - `fmt` — enable DataFrame pretty-printing
+  </Accordion>
+</AccordionGroup>
+
+## Compiling from source (Python)
+
+For a bleeding-edge build or maximum performance, compile Polars from source:
+
+<Steps>
+  <Step title="Install the Rust compiler">
+    Install the latest stable Rust toolchain from [rustup.rs](https://www.rust-lang.org/tools/install).
+  </Step>
+  <Step title="Install maturin">
+    ```bash
+    pip install maturin
+    ```
+  </Step>
+  <Step title="Build the Python extension">
+    Navigate to the `py-polars` directory in the Polars repository and choose a build profile:
+
+    ```bash
+    # Fast compile, debug assertions, debug symbols
+    make build
+
+    # Optimized binary, minimal debug symbols, slow compile
+    make build-release
+
+    # Optimized, no debug symbols
+    make build-nodebug-release
+
+    # Optimized, full debug symbols
+    make build-debug-release
+
+    # Maximum performance, extreme compile times
+    make build-dist-release
+    ```
+
+    <Note>
+      By default the binary is compiled with optimizations for a modern CPU. If your CPU does not
+      support AVX2, prefix the command with `LTS_CPU=1` (e.g., `LTS_CPU=1 make build-release`).
+    </Note>
+  </Step>
+</Steps>
